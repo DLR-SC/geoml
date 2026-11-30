@@ -23,6 +23,7 @@ namespace geoml {
 namespace internal {
 template <typename Derived>
 class Operation;
+class TagTrackContext;
 }
 
 class Shape;
@@ -60,9 +61,9 @@ struct TagTrack
     GEOML_API_EXPORT TagTrack(std::string const& t, ShapePredicate const& criterion, int remainingSteps) 
         : m_tag(t), m_criterion(criterion), m_remainingSteps(remainingSteps) {}
 
-    // the default ctr is for using std::vector<TagTrack> for the SWIG bindings (see pygeoml.i)    
+    // the default ctr is for using std::vector<TagTrack> for the SWIG bindings (see pygeoml.i)
     GEOML_API_EXPORT TagTrack()
-        : m_criterion([](Shape const& ){return true;}) {} 
+        : m_criterion([](Shape const& ){return true;}), m_remainingSteps(0) {}
 
     ShapePredicate m_criterion;
     std::string m_tag;
@@ -130,6 +131,8 @@ class Shape
 
     template <typename Func>
     friend class details::ForEachVisitor;
+
+    friend class internal::TagTrackContext;
 
 public:
 
@@ -286,34 +289,6 @@ public:
      * @param tag a string metadata tag
      */
     GEOML_API_EXPORT void add_meta_tag(std::string const& tag); // a meta_tag gets added to this shape (not to its subshapes)
-
-    /**
-     * @brief adds a TagTrack to this shape. A tagtrack is useful to 
-     * preserve metadata tags even after geometry modifications. See
-     * the documentation of TagTrack for more details.
-     * 
-     * @param tt 
-     */
-    GEOML_API_EXPORT void add_tag_track(TagTrack const& tt);
-
-    /**
-     * @brief returns all tag tracks associated with this shape
-     * 
-     * @return std::vector<TagTrack>&
-     */
-    GEOML_API_EXPORT std::vector<TagTrack>& get_tag_tracks();
-
-    /**
-     * @brief returns all tag tracks associated with this shape
-     * 
-     * @return std::vector<TagTrack> const&
-     */
-    GEOML_API_EXPORT const std::vector<TagTrack>& get_tag_tracks() const;
-
-    /**
-     * @brief applies the tag tracks associated to this shape.
-     */
-    GEOML_API_EXPORT void apply_tag_tracks();
 
     /**
      * @brief accept accepts a Visitor that explores the
@@ -595,7 +570,6 @@ private:
         std::vector<Shape> origins;  /** direct history parents */
 
         std::vector<std::string> persistent_meta_tags; /** all persistent metatags */
-        std::vector<TagTrack> tag_tracks; /** the associated tag tracks of a shape */
     };
 
     std::shared_ptr<Data> m_data; /** The data associated with this shape */

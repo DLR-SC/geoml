@@ -1,4 +1,5 @@
 #include <geoml/naming_choosing/Shape.h>
+#include <geoml/modeling/ModelingContext.h>
 #include <geoml/surfaces/surfaces.h>
 #include <geoml/data_structures/Array2d.h>
 #include <geoml/geom_topo_conversions/geom_topo_conversions.h>
@@ -300,12 +301,16 @@ TEST_F(RectangularFace, test_tag_tracks_with_operations)
     std::string tag = "vertically persistent name";
     int remainingSteps = 2;
 
+    geoml::ModelingContext context;
     geoml::TagTrack tag_track(tag, criterion, remainingSteps);
 
-    face.add_tag_track(tag_track);
+    context.add_tag_track(face, tag_track);
+
+    // registration alone does not apply the tag track
+    EXPECT_TRUE(face.select_subshapes(geoml::has_tag(tag_track.m_tag)).is_empty());
 
     // apply the tag tracks of rectangular_srf to the Shape itself
-    face.apply_tag_tracks();
+    context.apply_tag_tracks(face);
 
     // get edges in rectuangular_srf carrying tag "vertically persisten name"
     auto rectangular_srf_tagged_edges = face.select_subshapes(geoml::has_tag(tag_track.m_tag));
@@ -314,7 +319,7 @@ TEST_F(RectangularFace, test_tag_tracks_with_operations)
     EXPECT_EQ(rectangular_srf_tagged_edges.size(), 1);
 
     // perform first modelling operation
-    geoml::Shape cut_result = face - triangular_srf;
+    geoml::Shape cut_result = boolean_subtract(face, triangular_srf, context);
 
     // get edges in cut_result carrying tag "vertically persisten name"
     auto cut_result_tagged_edges = cut_result.select_subshapes(geoml::has_tag(tag_track.m_tag));
@@ -322,12 +327,13 @@ TEST_F(RectangularFace, test_tag_tracks_with_operations)
     EXPECT_EQ(cut_result_tagged_edges .size(), 1);
 
     // perform second modelling operation
-    geoml::Shape cut_result_2 = cut_result - triangular_srf_2;
+    geoml::Shape cut_result_2 = boolean_subtract(cut_result, triangular_srf_2, context);
 
     // get edges in cut_result_2 carrying tag "vertically persisten name"
     auto cut_result_2_tagged_edges = cut_result_2.select_subshapes(geoml::has_tag(tag_track.m_tag));
 
     EXPECT_EQ(cut_result_2_tagged_edges.size(), 1);
+    EXPECT_TRUE(context.get_tag_tracks(cut_result_2).empty());
 
 }
 
@@ -671,9 +677,10 @@ TEST(ShapeHistory, shared_edge_tags_and_tag_tracks)
     EXPECT_TRUE(box_e1.has_tag("free_tag"));
     EXPECT_TRUE(box_e2.has_tag("free_tag"));
 
-    // TagTrack applied during boolean_subtract.
-    box.add_tag_track(TagTrack("tracked_edge", is_edge && is_descendent_of(orig_edge), 2));
-    Shape result = boolean_subtract(box, cutter);
+    // TagTrack applied during boolean_subtract via ModelingContext.
+    ModelingContext context;
+    context.add_tag_track(box, TagTrack("tracked_edge", is_edge && is_descendent_of(orig_edge), 2));
+    Shape result = boolean_subtract(box, cutter, context);
 
     Shape expected_edge = result.select_subshapes(is_edge && is_modified_descendent_of(orig_edge)).unique_element();
     Shape result_faces = result.select_subshapes(is_face && has_subshape(expected_edge));
@@ -734,7 +741,7 @@ TEST(ShapeHistory, tagging_evaluates_predicate_before_applying_tags)
 }
 
 /**
- * Verifies that Shape::apply_tag_tracks() behaves consistently with
+ * Verifies that ModelingContext::apply_tag_tracks() behaves consistently with
  * Shape::add_meta_tag_to_subshapes() when only one Shape::Data occurrence of
  * a shared edge carries a tag referenced by the predicate.
  */
@@ -762,15 +769,16 @@ TEST(ShapeHistory, apply_tag_tracks_matches_add_meta_tag_per_occurrence)
     ASSERT_FALSE(occurrence(1).has_tag("direct"));
 
     // Same criterion as a tag track must give the same result.
-    box.add_tag_track(TagTrack("tracked", is_edge && has_tag("a"), 1));
-    box.apply_tag_tracks();
+    ModelingContext context;
+    context.add_tag_track(box, TagTrack("tracked", is_edge && has_tag("a"), 1));
+    context.apply_tag_tracks(box);
 
     EXPECT_TRUE(occurrence(0).has_tag("tracked"));
     EXPECT_FALSE(occurrence(1).has_tag("tracked"));
 }
 
 /**
- * Verifies that Shape::apply_tag_tracks() evaluates each active tag track
+ * Verifies that ModelingContext::apply_tag_tracks() evaluates each active tag track
  * completely before applying the next track, independent of subshape traversal
  * order, and tags all Shape::Data occurrences of matching shared subshapes.
  */
@@ -782,11 +790,12 @@ TEST(ShapeHistory, apply_tag_tracks_applies_tracks_in_order)
     auto const is_ready_edge = is_edge && has_tag("ready");
     auto const is_second_edge = is_edge && has_tag("second");
 
-    box.add_tag_track(TagTrack("ready", is_edge, 1));
-    box.add_tag_track(TagTrack("second", [&](Shape const& shape) {
+    ModelingContext context;
+    context.add_tag_track(box, TagTrack("ready", is_edge, 1));
+    context.add_tag_track(box, TagTrack("second", [box, is_ready_edge](Shape const& shape) {
         return shape.is_type(TopAbs_EDGE) && box.select_subshapes(is_ready_edge).size() == 12u;
     }, 1));
-    box.apply_tag_tracks();
+    context.apply_tag_tracks(box);
 
     Shape ready_edges = box.select_subshapes(is_ready_edge);
     ASSERT_EQ(ready_edges.size(), 12u);

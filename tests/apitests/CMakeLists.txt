@@ -4,6 +4,7 @@ add_executable(geoml-apitest
     src/testCurves.cpp
     src/testGeomTopoConversions.cpp
     src/testDataStructures.cpp
+    src/testModelingContext.cpp
     src/testNamingChoosing.cpp
     src/testUtilities.cpp
     src/testTransformations.cpp
