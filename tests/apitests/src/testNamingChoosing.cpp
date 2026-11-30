@@ -734,11 +734,47 @@ TEST(ShapeHistory, tagging_evaluates_predicate_before_applying_tags)
 }
 
 /**
- * Verifies that Shape::apply_tag_tracks() evaluates all active tag tracks for
- * each unique subshape before advancing to the next unique subshape, while
- * applying every matching tag to all Shape::Data occurrences of that subshape.
+ * Verifies that Shape::apply_tag_tracks() behaves consistently with
+ * Shape::add_meta_tag_to_subshapes() when only one Shape::Data occurrence of
+ * a shared edge carries a tag referenced by the predicate.
  */
-TEST(ShapeHistory, apply_tag_tracks_evaluates_tracks_per_subshape)
+TEST(ShapeHistory, apply_tag_tracks_matches_add_meta_tag_per_occurrence)
+{
+    using namespace geoml;
+
+    Shape box = create_box(2.0, 2.0, 2.0);
+    Shape edge = box.select_subshapes(is_edge)[0];
+    Shape faces = box.select_subshapes(is_face && has_subshape(edge));
+    ASSERT_EQ(faces.size(), 2u);
+
+    auto occurrence = [&](size_t i) {
+        return faces[i].select_subshapes(is_edge && is_same(edge)).unique_element();
+    };
+
+    // Tag only the occurrence of the edge reached through the first face.
+    occurrence(0).add_meta_tag("a");
+    ASSERT_TRUE(occurrence(0).has_tag("a"));
+    ASSERT_FALSE(occurrence(1).has_tag("a"));
+
+    // Reference: add_meta_tag_to_subshapes tags only the occurrence with "a".
+    box.add_meta_tag_to_subshapes(is_edge && has_tag("a"), "direct");
+    ASSERT_TRUE(occurrence(0).has_tag("direct"));
+    ASSERT_FALSE(occurrence(1).has_tag("direct"));
+
+    // Same criterion as a tag track must give the same result.
+    box.add_tag_track(TagTrack("tracked", is_edge && has_tag("a"), 1));
+    box.apply_tag_tracks();
+
+    EXPECT_TRUE(occurrence(0).has_tag("tracked"));
+    EXPECT_FALSE(occurrence(1).has_tag("tracked"));
+}
+
+/**
+ * Verifies that Shape::apply_tag_tracks() evaluates each active tag track
+ * completely before applying the next track, independent of subshape traversal
+ * order, and tags all Shape::Data occurrences of matching shared subshapes.
+ */
+TEST(ShapeHistory, apply_tag_tracks_applies_tracks_in_order)
 {
     using namespace geoml;
 
@@ -747,41 +783,65 @@ TEST(ShapeHistory, apply_tag_tracks_evaluates_tracks_per_subshape)
     auto const is_second_edge = is_edge && has_tag("second");
 
     box.add_tag_track(TagTrack("ready", is_edge, 1));
-    box.add_tag_track(TagTrack("second", [&, root = box](Shape const& shape) {
-        return shape.is_type(TopAbs_EDGE) && root.select_subshapes(is_ready_edge).size() == 12u;
+    box.add_tag_track(TagTrack("second", [&](Shape const& shape) {
+        return shape.is_type(TopAbs_EDGE) && box.select_subshapes(is_ready_edge).size() == 12u;
     }, 1));
     box.apply_tag_tracks();
 
     Shape ready_edges = box.select_subshapes(is_ready_edge);
     ASSERT_EQ(ready_edges.size(), 12u);
 
-    // Only the last unique edge visited sees all 12 edges tagged "ready".
+    // Track 1 finishes on all 12 edges before track 2 runs, so every edge sees
+    // all 12 "ready" edges and receives "second" on both face occurrences.
     Shape second_edges = box.select_subshapes(is_second_edge);
-    ASSERT_EQ(second_edges.size(), 1u);
+    ASSERT_EQ(second_edges.size(), 12u);
 
-    // Both topological occurrences of the "second"-tagged edge carry both tags.
-    Shape second_edge = second_edges.unique_element();
-    Shape second_faces = box.select_subshapes(is_face && has_subshape(second_edge));
-    ASSERT_EQ(second_faces.size(), 2u);
-    Shape se1 = second_faces[0].select_subshapes(is_edge && is_same(second_edge)).unique_element();
-    Shape se2 = second_faces[1].select_subshapes(is_edge && is_same(second_edge)).unique_element();
-    EXPECT_TRUE(se1.has_tag("ready"));
-    EXPECT_TRUE(se2.has_tag("ready"));
-    EXPECT_TRUE(se1.has_tag("second"));
-    EXPECT_TRUE(se2.has_tag("second"));
+    for (auto const& edge : second_edges) {
+        Shape adjacent_faces = box.select_subshapes(is_face && has_subshape(edge));
+        ASSERT_EQ(adjacent_faces.size(), 2u);
+        Shape e1 = adjacent_faces[0].select_subshapes(is_edge && is_same(edge)).unique_element();
+        Shape e2 = adjacent_faces[1].select_subshapes(is_edge && is_same(edge)).unique_element();
+        EXPECT_TRUE(e1.has_tag("ready"));
+        EXPECT_TRUE(e2.has_tag("ready"));
+        EXPECT_TRUE(e1.has_tag("second"));
+        EXPECT_TRUE(e2.has_tag("second"));
+    }
+}
 
-    // All other 11 edges carry "ready" on both occurrences and "second" on neither.
-    Shape other_edges = box.select_subshapes(is_edge && !has_tag("second"));
-    ASSERT_EQ(other_edges.size(), 11u);
-    for (auto const& other_edge : other_edges) {
-        Shape other_faces = box.select_subshapes(is_face && has_subshape(other_edge));
-        ASSERT_EQ(other_faces.size(), 2u);
-        Shape oe1 = other_faces[0].select_subshapes(is_edge && is_same(other_edge)).unique_element();
-        Shape oe2 = other_faces[1].select_subshapes(is_edge && is_same(other_edge)).unique_element();
-        EXPECT_TRUE(oe1.has_tag("ready"));
-        EXPECT_TRUE(oe2.has_tag("ready"));
-        EXPECT_FALSE(oe1.has_tag("second"));
-        EXPECT_FALSE(oe2.has_tag("second"));
+/**
+ * Verifies that tagging deduplicates visited nodes by Shape::Data pointer
+ * identity (not by IsSame()), so a Shape::Data instance reachable through
+ * multiple paths in a compound selection is visited once while distinct
+ * Shape::Data instances of shared edges are all tagged.
+ */
+TEST(ShapeHistory, tagging_visits_each_shape_data_once)
+{
+    using namespace geoml;
+
+    Shape box = create_box(2.0, 2.0, 2.0);
+    // Contains the 6 faces (24 distinct edge Shape::Data occurrences across their
+    // wires) plus 12 direct edge children sharing Shape::Data pointers with 12 of
+    // those occurrences (36 raw DFS visits, 24 distinct Shape::Data pointers).
+    Shape selection = box.select_subshapes(is_face || is_edge);
+
+    int edge_visits = 0;
+    selection.add_meta_tag_to_subshapes([&](Shape const& s) {
+        if (s.is_type(TopAbs_EDGE)) {
+            ++edge_visits;
+            return true;
+        }
+        return false;
+    }, "once");
+
+    EXPECT_EQ(edge_visits, 24);
+
+    for (auto const& edge : box.select_subshapes(is_edge)) {
+        Shape adjacent_faces = box.select_subshapes(is_face && has_subshape(edge));
+        ASSERT_EQ(adjacent_faces.size(), 2u);
+        Shape e1 = adjacent_faces[0].select_subshapes(is_edge && is_same(edge)).unique_element();
+        Shape e2 = adjacent_faces[1].select_subshapes(is_edge && is_same(edge)).unique_element();
+        EXPECT_TRUE(e1.has_tag("once"));
+        EXPECT_TRUE(e2.has_tag("once"));
     }
 }
 

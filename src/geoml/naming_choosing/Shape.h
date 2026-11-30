@@ -77,6 +77,9 @@ class FindVisitor;
 template <typename Pred>
 class FindIfVisitor;
 
+template <typename Func>
+class ForEachVisitor;
+
 /**
  * @brief The ShapeHasher returns a hash for a shape that is in line with 
  * TopoDS_Shape::IsSame. The latter returns true, if the two input shapes 
@@ -124,6 +127,9 @@ class Shape
 {
     template <typename Derived>
     friend class Operation;
+
+    template <typename Func>
+    friend class details::ForEachVisitor;
 
 public:
 
@@ -696,9 +702,9 @@ private:
 };
 
 /**
- * @brief The ForEachVisitor class visits every Shape node in the topology or
- * history graph without deduplicating by IsSame(), invoking a callback on each
- * visited handle.
+ * @brief The ForEachVisitor class visits every distinct Shape::Data instance in
+ * the topology or history graph without deduplicating by IsSame(), invoking a
+ * callback once per visited Shape::Data pointer.
  */
 template <typename Func>
 class ForEachVisitor
@@ -710,7 +716,7 @@ public:
     {}
 
     bool visit(Shape const& shape, int depth) {
-        if (depth <= m_max_depth) {
+        if (depth <= m_max_depth && m_visited.insert(shape.m_data.get()).second) {
             m_f(shape);
         }
         return false;
@@ -723,6 +729,7 @@ public:
 private:
     Func m_f;
     int m_max_depth;
+    std::unordered_set<void const*> m_visited;
 };
 
 } // namespace details
