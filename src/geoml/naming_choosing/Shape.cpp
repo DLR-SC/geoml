@@ -216,33 +216,9 @@ bool Shape::has_tag(std::string const& tag) const
            ) != m_data->persistent_meta_tags.end(); 
 }
 
-std::vector<TagTrack>& Shape::get_tag_tracks()
-{
-    return m_data->tag_tracks;
-}
-
-const std::vector<TagTrack>& Shape::get_tag_tracks() const
-{
-    return m_data->tag_tracks;
-}
-
 void Shape::add_meta_tag(std::string const& tag) 
 {
     m_data->persistent_meta_tags.push_back(tag);
-}
-
-void Shape::add_tag_track(TagTrack const& tt)
-{
-    m_data->tag_tracks.push_back(tt);
-}
-
-void Shape::apply_tag_tracks()
-{
-    for (auto const& tag_track : m_data->tag_tracks) {
-        if (tag_track.m_remainingSteps > 0) {
-            add_meta_tag_to_subshapes(tag_track.m_criterion, tag_track.m_tag);
-        }
-    }
 }
 
 
