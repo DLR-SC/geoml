@@ -25,8 +25,7 @@ operation, and the order can even change between program runs with the same
 parameters. A model built on such references silently selects the wrong faces
 as soon as the topology changes with a parameter change.
 
-geoml solves it by referencing subshapes by what they *are* rather than by
-where they are stored:
+geoml solves this problem by referencing subshapes via predicates.
 
 * by their topological relations, using **topological predicates**,
 * by their geometric properties, using **geometric predicates**,
