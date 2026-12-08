@@ -23,8 +23,7 @@ result", does not necessarily achieve this. The number and the order of the
 subshapes may change when the topology changes, for example after a Boolean
 operation, and the order can even change between program runs with the same
 parameters. A model built on such references silently selects the wrong faces
-as soon as the topology changes with a parameter change. This is known as the
-*topological naming problem*.
+as soon as the topology changes with a parameter change.
 
 geoml solves it by referencing subshapes by what they *are* rather than by
 where they are stored:
