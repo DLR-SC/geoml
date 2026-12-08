@@ -136,8 +136,7 @@ parameters.
 * Tag tracks and a meta tag name the faces, so the user of ``make_part`` can
   select them by name.
 
-None of these references depend on the number or order of the subshapes, so
-they stay valid for all parameter values.
+None of these references depend on the number or order of the subshapes.
 
 .. literalinclude:: examples/robust_referencing_example.cpp
    :language: cpp
