@@ -5,6 +5,18 @@ name: Check installation documentation
 # Keep the commands in sync with the documentation.
 
 on:
+  # GitHub offers "Run workflow" only for workflows on the default branch, so
+  # the workflow also runs in pull requests that change the instructions or
+  # what they depend on.
+  pull_request:
+    paths:
+      - 'docs/installation.rst'
+      - 'docs/examples/getting_started/**'
+      - 'pyproject.toml'
+      - 'pixi.lock'
+      - 'environment.yml'
+      - 'bindings/python/CMakeLists.txt'
+      - '.github/workflows/check-installation-docs.yml'
   workflow_dispatch:
 
 jobs:
