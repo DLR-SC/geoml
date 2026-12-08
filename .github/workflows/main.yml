@@ -19,4 +19,66 @@ jobs:
     with:
       api-tests: true
       win-package-artifact: 'win-package'
-#
+      linux-package-artifact: 'linux-package'
+
+  # On a version tag (e.g. v0.2.0), draft a GitHub release with the Windows and
+  # Linux packages and the matching CHANGELOG.md section. A maintainer reviews
+  # and publishes the draft on GitHub.
+  draft-release:
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: continuous-integration
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Parse version
+        shell: bash
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          # print the lines between "## [<version>]" and the next "## [" heading
+          awk -v header="## [${version}]" '
+            index($0, "## [") == 1 { if (found) exit; if (index($0, header) == 1) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > release_notes.md
+          if [[ ! -s release_notes.md ]]; then
+            echo "::warning::CHANGELOG.md has no section for version ${version}"
+            echo "geoml ${version}" > release_notes.md
+          fi
+          cat release_notes.md
+
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-package'
+          path: packages
+          merge-multiple: true
+
+      - name: Verify release assets exist
+        shell: bash
+        run: |
+          # the package names come from the project version in CMakeLists.txt,
+          # so a missing file usually means that it does not match the tag
+          ls -la packages
+          missing=0
+          for f in packages/geoml-${version}-win64.zip \
+                   packages/geoml-${version}-Linux.tar.gz; do
+            if [[ -f "$f" ]]; then echo "found:   $f"; else echo "::error::missing release asset: $f"; missing=1; fi
+          done
+          exit $missing
+
+      - name: Create draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: geoml ${{ env.version }}
+          body_path: release_notes.md
+          draft: true
+          prerelease: false
+          files: |
+            packages/geoml-${{ env.version }}-win64.zip
+            packages/geoml-${{ env.version }}-Linux.tar.gz

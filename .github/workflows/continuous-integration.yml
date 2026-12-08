@@ -27,6 +27,12 @@ on:
         default: ''
         type: string
 
+      linux-package-artifact:
+        description: "Name of the linux package artifact. Leave empty to skip building the package."
+        required: false
+        default: ''
+        type: string
+
 jobs:
 
   build-linux:
@@ -39,6 +45,10 @@ jobs:
           - config: "Debug"
             os: "ubuntu-22.04"
             coverage: "ON"
+          # package the build on the oldest ubuntu, whose older glibc makes the package usable on more systems
+          - config: "Release"
+            os: "ubuntu-22.04"
+            package-artifact: ${{ inputs.linux-package-artifact }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -46,6 +56,7 @@ jobs:
         with:
           config: ${{ matrix.config }}
           geoml_enable_coverage: ${{ matrix.coverage || 'OFF' }}
+          package-artifact: ${{ matrix.package-artifact }}
           build-artifact: build-${{ matrix.os }}-${{ matrix.config }}-cov-${{ matrix.coverage || 'OFF' }}
 
   test-linux:
