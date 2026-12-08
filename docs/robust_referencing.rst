@@ -108,8 +108,7 @@ They follow the history over any number of modelling steps; the optional
 
 **Meta tags** are strings attached to a subshape with ``add_meta_tag`` or
 ``add_meta_tag_to_subshapes(predicate, tag)`` and selected with
-``has_tag(tag)``. A modelling operation creates new subshapes, so meta tags
-are not part of its result.
+``has_tag(tag)``.
 
 **Tag tracks** make tags persistent. A ``geoml::TagTrack`` consists of a tag,
 a predicate and a number of modelling steps. Each history-tracking operation
