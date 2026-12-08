@@ -77,6 +77,9 @@ class FindVisitor;
 template <typename Pred>
 class FindIfVisitor;
 
+template <typename Func>
+class ForEachVisitor;
+
 /**
  * @brief The ShapeHasher returns a hash for a shape that is in line with 
  * TopoDS_Shape::IsSame. The latter returns true, if the two input shapes 
@@ -124,6 +127,9 @@ class Shape
 {
     template <typename Derived>
     friend class Operation;
+
+    template <typename Func>
+    friend class details::ForEachVisitor;
 
 public:
 
@@ -272,14 +278,7 @@ public:
      * @param input_tag The tag that shall be applied to all subshapes satisfying the predicate
      */
     template <typename Pred>
-    void add_meta_tag_to_subshapes(Pred&& f, std::string const& input_tag)
-    {    
-        Shape selection = this->select_subshapes(f);
-        for (auto& selected_shape : selection)
-        {
-            selected_shape.add_meta_tag(input_tag);
-        }
-    }
+    void add_meta_tag_to_subshapes(Pred&& f, std::string const& input_tag);
 
     /**
      * @brief adds a string metadata (i.e. tag) to this shape
@@ -702,6 +701,37 @@ private:
     int m_max_depth; /** the maximum depth */
 };
 
+/**
+ * @brief The ForEachVisitor class visits every distinct Shape::Data instance in
+ * the topology or history graph without deduplicating by IsSame(), invoking a
+ * callback once per visited Shape::Data pointer.
+ */
+template <typename Func>
+class ForEachVisitor
+{
+public:
+    explicit ForEachVisitor(Func f, int max_depth = std::numeric_limits<int>::max())
+        : m_f(std::move(f))
+        , m_max_depth(max_depth)
+    {}
+
+    bool visit(Shape const& shape, int depth) {
+        if (depth <= m_max_depth && m_visited.insert(shape.m_data.get()).second) {
+            m_f(shape);
+        }
+        return false;
+    }
+
+    int max_depth() const {
+        return m_max_depth;
+    }
+
+private:
+    Func m_f;
+    int m_max_depth;
+    std::unordered_set<void const*> m_visited;
+};
+
 } // namespace details
 
 /**
@@ -716,11 +746,23 @@ private:
 template <typename Pred>
 void add_persistent_meta_tag_to_subshapes(const Shape &input, Pred&& f, const std::string &tag)
 {
-    auto selection = input.select_subshapes(f);
-    for (auto& selected_shape : selection)
-    {
-        selected_shape.add_meta_tag(tag);
+    std::vector<Shape> matches;
+    details::ForEachVisitor v([&](Shape const& subshape) {
+        if (f(subshape)) {
+            matches.push_back(subshape);
+        }
+    });
+    input.accept_topology_visitor(v);
+
+    for (auto& subshape : matches) {
+        subshape.add_meta_tag(tag);
     }
+}
+
+template <typename Pred>
+void Shape::add_meta_tag_to_subshapes(Pred&& f, std::string const& input_tag)
+{
+    add_persistent_meta_tag_to_subshapes(*this, std::forward<Pred>(f), input_tag);
 }
 
 } // namespace geoml
