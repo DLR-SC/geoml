@@ -150,9 +150,6 @@ None of these references depend on the number or order of the subshapes.
    Two variants of the model with different hole positions and radii. The tags select
    the same faces in both: "top" (orange edges), "bore" and "fillet" (grey).
 
-This model needs no case distinction: one selection follows the modelling
-intention for all parameter values.
-
 .. _selection-cases:
 
 Selection cases
