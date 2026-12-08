@@ -23,7 +23,12 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 $dumpbin = & $vswhere -latest -products '*' -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | Select-Object -First 1
 if (-not $dumpbin) { throw 'dumpbin.exe not found (install the Visual Studio C++ build tools)' }
 
-if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
+if (Test-Path $OutDir) {
+    $outFull = (Resolve-Path $OutDir).Path
+    $running = Get-Process geoml-gui -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($outFull) }
+    if ($running) { throw "geoml-gui is running from $outFull - close it first" }
+    Remove-Item -Recurse -Force $OutDir
+}
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $OutDir = (Resolve-Path $OutDir).Path
 Copy-Item $exe $OutDir

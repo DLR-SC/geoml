@@ -250,6 +250,19 @@ int main(int argc, char* argv[])
         controller.setControlNetsVisible(true);
     }
 
+    // --view-dir x,y,z: look at the scene from this direction (towards the origin)
+    int dir = args.indexOf("--view-dir");
+    if (dir >= 0 && dir + 1 < args.size()) {
+        QStringList xyz = args[dir + 1].split(',');
+        if (xyz.size() == 3) {
+            double x = xyz[0].toDouble(), y = xyz[1].toDouble(), z = xyz[2].toDouble();
+            QTimer::singleShot(300, &window, [&window, x, y, z]() {
+                window.viewer()->view()->SetProj(x, y, z);
+                window.viewer()->fitAll();
+            });
+        }
+    }
+
     // --screenshot <file>: save a picture of the window once it has settled, then quit (used for docs and checks)
     int shot = args.indexOf("--screenshot");
     if (shot >= 0 && shot + 1 < args.size()) {

@@ -181,7 +181,13 @@ void AppController::loadExample(int index)
         int select = buildExample(m_document, index);
         m_window.log(tr("Loaded example: %1").arg(exampleNames().value(index)));
         // fit once the window layout has settled
-        QTimer::singleShot(150, m_viewer, &ViewerController::fitAll);
+        auto direction = exampleViewDirection(index);
+        QTimer::singleShot(150, m_viewer, [this, direction]() {
+            if (direction) {
+                m_window.viewer()->view()->SetProj(direction->X(), direction->Y(), direction->Z());
+            }
+            m_viewer->fitAll();
+        });
         if (select >= 0) {
             m_window.selectObject(select);
         }

@@ -36,7 +36,7 @@ powershell -ExecutionPolicy Bypass -File gui\deploy.ps1
 ```
 
 Command line options: `--example N` loads example N (default 0), `--empty` starts with an
-empty document, `--control-nets` shows control nets, `--screenshot FILE` saves the window and
+empty document, `--control-nets` shows control nets, `--view-dir x,y,z` looks from a direction, `--screenshot FILE` saves the window and
 quits, `--self-test REPORT` evaluates all operations and examples without a window.
 
 ## Usage
@@ -50,7 +50,8 @@ quits, `--self-test REPORT` evaluates all operations and examples without a wind
   Double-click to rename, the check box toggles visibility, Del deletes (with dependents).
 * **View** menu: fit, projections, control nets (C) and face edges.
 * **Examples** menu: blend surface playground, `BlendSurfaceConnection`/`BlendSurface` with
-  control points, blend curve playground, modeling with history and predicates, Gordon surface.
+  control points, blend curve playground, modeling with history and predicates, Gordon surface,
+  and a fan with three swept blades whose trailing edges are serrated by boolean cuts.
 
 ## Architecture (MVC)
 
