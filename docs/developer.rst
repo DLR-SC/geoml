@@ -140,6 +140,8 @@ Subshapes that the algorithm creates from scratch, reported by
 ``Generated()`` in OpenCASCADE, are not mapped and have no origin. An example
 is the new face of a fillet.
 
+.. _history-tracking-functions:
+
 Where to put history-tracking functions
 ---------------------------------------
 

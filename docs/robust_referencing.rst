@@ -78,7 +78,9 @@ are:
      - Adds fillets to the given edges of a solid
        (:ref:`Utilities <utilities-api>`).
 
-The list will be extended gradually. Other functions, such as ``translate``,
+The list will be extended gradually. How to add a history-tracking operation
+is described in the Developer Guide under
+:ref:`history-tracking-functions`. Other functions, such as ``translate``,
 work on ``TopoDS_Shape`` and do not record history. Wrapping their result in a
 ``Shape`` starts a new history.
 
