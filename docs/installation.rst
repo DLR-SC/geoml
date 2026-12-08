@@ -16,9 +16,11 @@ There are three ways to obtain geoml:
 
 3. **GitHub package.**
 
-   GitHub CI builds packages for Windows and Linux. Packages of released
-   versions are attached to the GitHub Releases, packages of the current
-   ``main`` branch can be downloaded from GitHub Actions.
+   GitHub CI builds packages for Windows and Linux with the C++ library, the
+   Python bindings and the documentation. Packages of released versions are
+   attached to the GitHub Releases, packages of the current ``main`` branch can
+   be downloaded from GitHub Actions. This is the quickest way to use geoml
+   without building it yourself.
 
 
 Conda Package
@@ -545,30 +547,211 @@ GitHub Package
 --------------
 
 GitHub CI builds a Windows package (``geoml-<version>-win64.zip``) and a Linux
-package (``geoml-<version>-Linux.tar.gz``). The Linux package is built on
-Ubuntu 22.04. Both packages contain the geoml library, the public headers and
-the CMake package files. They contain neither OpenCASCADE nor the Python
-bindings: OpenCASCADE must be installed as for a build from source (see
-`Build Dependencies`_), and the Python bindings must be built from source (see
-`Build Python Bindings`_).
+package (``geoml-<version>-Linux.tar.gz``, built on Ubuntu 22.04). With a
+package you can use geoml from C++ and Python without building it yourself.
+This section shows how, using version ``0.1.0`` as an example. Replace it with
+the version you downloaded.
+
+Download a Package
+^^^^^^^^^^^^^^^^^^
 
 The packages are available in two places:
 
 * **Releases.** For every version tag ``v<version>``, CI drafts a GitHub
-  release with both packages. Once it is published, the packages are listed
+  release with both packages and the HTML documentation
+  (``geoml-<version>-docs.zip``). Once it is published, the files are listed
   under *Assets* on the `releases page
   <https://github.com/DLR-SC/geoml/releases>`_.
 * **Development builds.** Every push to ``main`` and the nightly build store
-  the packages as artifacts ``win-package`` and ``linux-package`` of the run.
-  Open the `CI workflow for main branch
-  <https://github.com/DLR-SC/geoml/actions/workflows/main.yml>`_, select a
-  successful run and download the artifact from its *Artifacts* section.
-  Downloading artifacts requires a GitHub login, and GitHub deletes them after
-  the retention period of the repository.
+  the packages as artifacts ``win-package`` and ``linux-package``, and the
+  documentation as artifact ``html-documentation``. Open the `CI workflow for
+  main branch <https://github.com/DLR-SC/geoml/actions/workflows/main.yml>`_,
+  select a successful run and download the artifact from its *Artifacts*
+  section. GitHub wraps every artifact in a zip file, so ``win-package.zip``
+  contains ``geoml-0.1.0-win64.zip``: unzip the artifact first. Downloading
+  artifacts requires a GitHub login, and GitHub deletes them after the
+  retention period of the repository.
 
-To use a package, extract it and add the extracted directory to
-``CMAKE_PREFIX_PATH`` when configuring your project, then continue as in
-`Use geoml from C++`_.
+A package contains:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
+
+   * - Path in the package
+     - Content
+   * - ``include/geoml``
+     - C++ headers
+   * - ``lib/geoml.lib`` (Windows), ``lib/libgeoml.a`` (Linux)
+     - static geoml library
+   * - ``lib/cmake/geoml``
+     - CMake package files for ``find_package(geoml)``
+   * - ``lib/site-packages/geoml`` (Windows),
+       ``lib/python3.11/site-packages/geoml`` (Linux)
+     - Python module ``geoml``
+   * - ``share/doc/geoml/html/index.html``
+     - this documentation
+
+Set Up an Environment
+^^^^^^^^^^^^^^^^^^^^^
+
+The package contains neither OpenCASCADE nor Python. It is built against
+OpenCASCADE 7.6.2, pythonocc-core 7.6.2 and Python 3.11 from the DLR-SC Conda
+channel, so you need an environment with exactly these versions. Create it with
+Pixi or Conda (see `Install Pixi or Conda`_). For C++ you additionally need a
+compiler that is not part of the environment: on Windows Visual Studio 2022 or
+the Build Tools for Visual Studio 2022, in an up-to-date version, because an
+older compiler cannot link the static library; on Linux GCC (see
+`Build Dependencies`_).
+
+The example uses a directory ``geoml-app`` with this layout:
+
+.. code-block:: text
+
+   geoml-app/
+     geoml-0.1.0-win64/       extracted package (Linux: geoml-0.1.0-Linux/)
+     geoml-cpp-example/
+       CMakeLists.txt
+       main.cpp
+     example.py
+
+**With Pixi**, on Windows and Linux, create the directory and the environment:
+
+.. code-block:: bash
+
+   mkdir geoml-app
+   cd geoml-app
+   pixi init -c dlr-sc -c dlr-sc/label/tigl-dev -c conda-forge
+   pixi add "opencascade==7.6.2" "pythonocc-core==7.6.2" "python=3.11" cmake ninja
+
+The environment is created in ``geoml-app/.pixi/envs/default``. Run all
+following commands from ``geoml-app`` or one of its subdirectories, then
+``pixi run`` uses this environment.
+
+**With Conda**, create and activate the environment:
+
+.. code-block:: bash
+
+   conda create -n geoml-app --strict-channel-priority -c dlr-sc -c dlr-sc/label/tigl-dev -c conda-forge opencascade=7.6.2 pythonocc-core=7.6.2 python=3.11 cmake ninja
+   conda activate geoml-app
+
+With Conda, run the commands below without ``pixi run``, and replace
+``.pixi\envs\default`` with ``%CONDA_PREFIX%`` (Windows) or
+``.pixi/envs/default`` with ``$CONDA_PREFIX`` (Linux).
+
+Then move the downloaded package to ``geoml-app`` and extract it there.
+
+Windows (``tar`` is part of Windows 10 and newer):
+
+.. code-block:: batch
+
+   tar -xf geoml-0.1.0-win64.zip
+
+Linux:
+
+.. code-block:: bash
+
+   tar -xzf geoml-0.1.0-Linux.tar.gz
+
+Use the Package from C++
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+Create the directory ``geoml-cpp-example`` with the following two files. They
+are the same as in `Use geoml from C++`_, which explains them in more detail.
+
+``CMakeLists.txt``:
+
+.. literalinclude:: examples/getting_started/CMakeLists.txt
+   :language: cmake
+
+``main.cpp``:
+
+.. literalinclude:: examples/getting_started/main.cpp
+   :language: cpp
+
+Configure, build and run the example. ``CMAKE_PREFIX_PATH`` points to the
+extracted package, so that ``find_package(geoml)`` finds it. OpenCASCADE is
+taken from the environment. Use ``CMAKE_BUILD_TYPE=Release``, because the
+package contains a Release build. On Windows, a Debug build of your project
+fails with ``LNK2038`` linker errors (see `Build Configurations`_).
+
+Windows, in a terminal with the x64 compiler available, for example the
+**x64 Native Tools Command Prompt for VS 2022**:
+
+.. code-block:: batch
+
+   cd geoml-cpp-example
+   pixi run cmake -S . -B build -G Ninja ^
+     -DCMAKE_BUILD_TYPE=Release ^
+     -DCMAKE_PREFIX_PATH=../geoml-0.1.0-win64
+   pixi run cmake --build build
+   pixi run ./build/example.exe
+
+Linux:
+
+.. code-block:: bash
+
+   cd geoml-cpp-example
+   pixi run cmake -S . -B build -G Ninja \
+     -DCMAKE_BUILD_TYPE=Release \
+     -DCMAKE_PREFIX_PATH=../geoml-0.1.0-Linux
+   pixi run cmake --build build
+   pixi run ./build/example
+
+The example program returns exit code ``0`` if the curve was created. Run it
+with ``pixi run`` (or in the activated Conda environment), because it needs the
+OpenCASCADE shared libraries of the environment at runtime.
+
+To use geoml in your own CMake project, add the extracted package to
+``CMAKE_PREFIX_PATH`` in the same way and use ``find_package(OpenCASCADE)``,
+``find_package(geoml)`` and ``target_link_libraries(... geoml)`` as in
+``CMakeLists.txt`` above.
+
+Use the Package from Python
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Copy the Python module ``geoml`` from the package into the ``site-packages``
+directory of the environment. Run the commands from ``geoml-app``.
+
+Windows:
+
+.. code-block:: batch
+
+   xcopy /E /I geoml-0.1.0-win64\lib\site-packages\geoml .pixi\envs\default\Lib\site-packages\geoml
+
+Linux:
+
+.. code-block:: bash
+
+   cp -r geoml-0.1.0-Linux/lib/python3.11/site-packages/geoml .pixi/envs/default/lib/python3.11/site-packages/
+
+Copy the module, do not only add the package directory to ``PYTHONPATH``. On
+Linux, the module finds the OpenCASCADE libraries relative to its own location
+in the environment.
+
+Create ``example.py`` in ``geoml-app``. It is the same as in
+`Use geoml from Python`_:
+
+.. literalinclude:: examples/getting_started/example.py
+   :language: python
+
+Run it on Windows and Linux with:
+
+.. code-block:: bash
+
+   pixi run python example.py
+
+The example prints ``Created a B-spline curve with 3 poles``. More Python
+examples are on the :doc:`python_examples` page.
+
+Read the Documentation
+^^^^^^^^^^^^^^^^^^^^^^
+
+The package contains this documentation as HTML. Open
+``share/doc/geoml/html/index.html`` of the extracted package in a browser. For
+a release, the documentation is also attached separately as
+``geoml-<version>-docs.zip``, and for a development build as artifact
+``html-documentation``.
 
 Use geoml from C++
 ------------------
@@ -589,45 +772,13 @@ Create a small project directory outside the geoml source tree, for example
 
 Minimal ``CMakeLists.txt``:
 
-.. code-block:: cmake
-
-   cmake_minimum_required(VERSION 3.15)
-   project(geoml_cpp_example LANGUAGES CXX)
-
-   set(CMAKE_CXX_STANDARD 17)
-   set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-   find_package(OpenCASCADE CONFIG REQUIRED)
-   find_package(geoml CONFIG REQUIRED)
-
-   add_executable(example main.cpp)
-   target_include_directories(example PRIVATE ${OpenCASCADE_INCLUDE_DIR})
-   target_link_libraries(example PRIVATE geoml)
+.. literalinclude:: examples/getting_started/CMakeLists.txt
+   :language: cmake
 
 Minimal ``main.cpp``:
 
-.. code-block:: cpp
-
-   #include <vector>
-
-   #include <Geom_BSplineCurve.hxx>
-   #include <gp_Pnt.hxx>
-
-   #include <geoml/curves/curves.h>
-
-   int main()
-   {
-       std::vector<gp_Pnt> points {
-           gp_Pnt(0.0, 0.0, 0.0),
-           gp_Pnt(1.0, 0.0, 0.0),
-           gp_Pnt(2.0, 0.0, 1.0)
-       };
-
-       Handle(Geom_BSplineCurve) curve =
-           geoml::interpolate_points_to_b_spline_curve(points);
-
-       return curve.IsNull() ? 1 : 0;
-   }
+.. literalinclude:: examples/getting_started/main.cpp
+   :language: cpp
 
 OpenCASCADE headers usually use the ``.hxx`` extension. For example, include
 ``Geom_BSplineCurve.hxx`` and not ``Geom_BSplineCurve.h``.
@@ -725,22 +876,8 @@ Create a small project directory outside the geoml source tree, for example
 
 Minimal ``example.py``:
 
-.. code-block:: python
-
-   from OCC.Core.gp import gp_Pnt
-
-   from geoml import pygeoml
-   from geoml.occ_helpers import containers
-
-   points = containers.point_vector([
-       gp_Pnt(0.0, 0.0, 0.0),
-       gp_Pnt(1.0, 0.0, 0.0),
-       gp_Pnt(2.0, 0.0, 1.0),
-   ])
-
-   curve = pygeoml.interpolate_points_to_b_spline_curve(points)
-
-   print("Created a B-spline curve with", curve.NbPoles(), "poles")
+.. literalinclude:: examples/getting_started/example.py
+   :language: python
 
 geoml functions that take several points expect a geoml point container, not a
 Python list. ``containers.point_vector`` converts the list.
