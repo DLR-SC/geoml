@@ -54,6 +54,7 @@ private:
     Handle(V3d_View) m_view;
     Handle(AIS_InteractiveContext) m_context;
     bool m_initialized = false;
+    bool m_fitOnResize = false; // refit on resizes after fitAll until the user moves the view
 };
 
 } // namespace gui

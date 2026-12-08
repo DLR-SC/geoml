@@ -5,3 +5,4 @@
 *.patch
 /.vs
 *CrashInfo*
+/dist

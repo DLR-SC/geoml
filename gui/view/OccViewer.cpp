@@ -127,6 +127,10 @@ void OccViewer::resizeEvent(QResizeEvent*)
 {
     if (m_initialized) {
         m_view->MustBeResized();
+        if (m_fitOnResize) {
+            // the window is still settling after a fit was asked for: keep everything in view
+            m_view->FitAll(0.05, false);
+        }
         update();
     }
 }
@@ -141,6 +145,7 @@ void OccViewer::requestRedraw()
 
 void OccViewer::fitAll()
 {
+    m_fitOnResize = true;
     m_view->FitAll(0.05, false);
     requestRedraw();
 }
@@ -160,6 +165,7 @@ bool OccViewer::saveImage(QString const& fileName)
 
 void OccViewer::mousePressEvent(QMouseEvent* event)
 {
+    m_fitOnResize = false;
     Graphic3d_Vec2i pos(event->pos().x(), event->pos().y());
     if (UpdateMouseButtons(pos, mouseButtons(event->buttons()), modifiers(event->modifiers()), false)) {
         update();
@@ -184,6 +190,7 @@ void OccViewer::mouseMoveEvent(QMouseEvent* event)
 
 void OccViewer::wheelEvent(QWheelEvent* event)
 {
+    m_fitOnResize = false;
     Graphic3d_Vec2i pos(event->position().toPoint().x(), event->position().toPoint().y());
     if (UpdateZoom(Aspect_ScrollDelta(pos, event->angleDelta().y() / 8.0))) {
         update();

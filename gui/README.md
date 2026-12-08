@@ -25,6 +25,16 @@ otherwise set `QT_PLUGIN_PATH` to the environment's `Library/plugins` folder.
 build-gui/gui/geoml-gui
 ```
 
+### Stand-alone folder (double-click to run)
+
+`gui/deploy.ps1` copies `geoml-gui.exe` together with every DLL it needs (Qt, OpenCASCADE,
+their dependencies, the MSVC runtime) into `dist/geoml-gui`. That folder runs on Windows without
+the build environment: double-click `geoml-gui.exe`, or copy/zip the whole folder.
+
+```
+powershell -ExecutionPolicy Bypass -File gui\deploy.ps1
+```
+
 Command line options: `--example N` loads example N (default 0), `--empty` starts with an
 empty document, `--control-nets` shows control nets, `--screenshot FILE` saves the window and
 quits, `--self-test REPORT` evaluates all operations and examples without a window.
