@@ -124,14 +124,18 @@ set_target_properties(geoml PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Let the installed module find the OpenCASCADE libraries at runtime. CMake does
 # not add link directories inside the project tree to the install RPATH, which
 # excludes the Pixi environment in <geoml>/.pixi.
+# $ORIGIN/../../.. is the lib directory of the environment when the module is in
+# <env>/lib/pythonX.Y/site-packages/geoml, e.g. after copying the module from a
+# geoml package into another environment.
 if (NOT WIN32)
   set_property(TARGET ${SWIG_MODULE_pygeoml_REAL_NAME} APPEND PROPERTY
-    INSTALL_RPATH "${OpenCASCADE_LIBRARY_DIR}")
+    INSTALL_RPATH "${OpenCASCADE_LIBRARY_DIR}" "$ORIGIN/../../..")
 endif()
 
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/geoml
 DESTINATION ${PYTHON_SITE_PACKAGES}
 COMPONENT interfaces
+PATTERN "__pycache__" EXCLUDE
 )
 install(TARGETS _pygeoml LIBRARY DESTINATION ${PYTHON_SITE_PACKAGES}/geoml)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/pygeoml.py

@@ -18,12 +18,11 @@ jobs:
     secrets: inherit
     with:
       api-tests: true
-      win-package-artifact: 'win-package'
-      linux-package-artifact: 'linux-package'
+      packages: true
 
   # On a version tag (e.g. v0.2.0), draft a GitHub release with the Windows and
-  # Linux packages and the matching CHANGELOG.md section. A maintainer reviews
-  # and publishes the draft on GitHub.
+  # Linux packages, the HTML documentation and the matching CHANGELOG.md
+  # section. A maintainer reviews and publishes the draft on GitHub.
   draft-release:
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     needs: continuous-integration
@@ -58,6 +57,16 @@ jobs:
           path: packages
           merge-multiple: true
 
+      - name: Download documentation
+        uses: actions/download-artifact@v4
+        with:
+          name: html-documentation
+          path: geoml-${{ env.version }}-docs
+
+      - name: Pack documentation
+        shell: bash
+        run: zip -qr "packages/geoml-${version}-docs.zip" "geoml-${version}-docs"
+
       - name: Verify release assets exist
         shell: bash
         run: |
@@ -66,7 +75,8 @@ jobs:
           ls -la packages
           missing=0
           for f in packages/geoml-${version}-win64.zip \
-                   packages/geoml-${version}-Linux.tar.gz; do
+                   packages/geoml-${version}-Linux.tar.gz \
+                   packages/geoml-${version}-docs.zip; do
             if [[ -f "$f" ]]; then echo "found:   $f"; else echo "::error::missing release asset: $f"; missing=1; fi
           done
           exit $missing
@@ -82,3 +92,4 @@ jobs:
           files: |
             packages/geoml-${{ env.version }}-win64.zip
             packages/geoml-${{ env.version }}-Linux.tar.gz
+            packages/geoml-${{ env.version }}-docs.zip

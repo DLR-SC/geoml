@@ -19,11 +19,6 @@ inputs:
     required: false
     default: "OFF"
 
-  package-artifact:
-    description: "Name of the package artifact. Leave empty to skip package generation with CPack"
-    required: false
-    default: ''
-
   build-artifact:
     descpription: "Set the name for the build artifact stored by this job"
     required: true
@@ -76,20 +71,7 @@ runs:
                  -DGEOML_ENABLE_COVERAGE=${{ inputs.geoml_enable_coverage }} 
 
         cmake --build . -j 4 --target install
-
-    - name: Create package
-      if: ${{ inputs.package-artifact }}
-      shell: bash -l {0}
-      run: |
-        cd build
-        cpack -G TGZ
-
-    - name: Upload package as artifact
-      if: ${{ inputs.package-artifact }}
-      uses: actions/upload-artifact@v4
-      with:
-        name: ${{ inputs.package-artifact }}
-        path: build/*.tar.gz
+       
 
     - name: create build dir archive
       shell: bash
