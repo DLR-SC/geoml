@@ -173,13 +173,7 @@ In general, a selection criterion :math:`L` consists of **cases** and a
 
 Because exactly one case applies, :math:`L` is the selection of that case. In
 code, evaluate the cases as Booleans, check that exactly one of them applies
-and select with its selection predicate:
-
-.. code-block:: python
-
-   cases = [(case_1, selection_1), (case_2, selection_2)]
-   assert sum(case for case, _ in cases) == 1  # mutually exclusive and exhaustive
-   L = next(selection for case, selection in cases if case)
+and select with its selection predicate.
 
 The cases should follow the **modelling intention**, not the topology of the
 result. Selections formulated with topological, geometric and history
