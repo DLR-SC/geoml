@@ -4,6 +4,7 @@
 
   * General changes:
     * Add Sphinx/Doxygen documentation for the C++ API and usage examples (#3)
+    * Add blend surfaces bridging two faces along boundary edges with G0/G1/G2 continuity
 
 ## Version 0.1.0
 

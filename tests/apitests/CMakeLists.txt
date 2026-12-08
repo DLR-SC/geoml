@@ -2,6 +2,7 @@
 add_executable(geoml-apitest
     src/testSurfaces.cpp
     src/testCurves.cpp
+    src/testBlendSurface.cpp
     src/testGeomTopoConversions.cpp
     src/testDataStructures.cpp
     src/testNamingChoosing.cpp
