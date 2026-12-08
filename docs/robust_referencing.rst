@@ -167,8 +167,7 @@ In general, a selection criterion :math:`L` consists of **cases** and a
   :math:`X` gets cut by the box :math:`B`") or directly with the parameters
   (":math:`d < 3`"). The cases must be *mutually exclusive and exhaustive*:
   for every parameter constellation exactly one case applies. The cases split
-  the parameter space into equivalence classes, in each of which the modelling
-  intention asks for the same selection.
+  the parameter space into equivalence classes.
 * :math:`\mathit{Selection}_i` is the predicate that selects the subshapes
   the modelling intention asks for in case :math:`i`.
 
