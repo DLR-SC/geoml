@@ -6,7 +6,6 @@ on:
   push:
     branches:
       - 'main'
-      - 'documentation_gh_pages'
     tags:
       - v*
   workflow_dispatch:
@@ -21,8 +20,8 @@ jobs:
       packages: true
 
   # On a version tag (e.g. v0.2.0), draft a GitHub release with the Windows and
-  # Linux packages, the HTML documentation and the matching CHANGELOG.md
-  # section. A maintainer reviews and publishes the draft on GitHub.
+  # Linux packages, the HTML documentation and the matching ChangeLog.md
+  # section ("## Version <version>"). A maintainer reviews and publishes the draft on GitHub.
   draft-release:
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     needs: continuous-integration
@@ -36,16 +35,17 @@ jobs:
         shell: bash
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
-      - name: Extract release notes from CHANGELOG.md
+      - name: Extract release notes from ChangeLog.md
         shell: bash
         run: |
-          # print the lines between "## [<version>]" and the next "## [" heading
-          awk -v header="## [${version}]" '
-            index($0, "## [") == 1 { if (found) exit; if (index($0, header) == 1) { found = 1; next } }
+          # print the lines between "## Version <version>" and the next "## " heading
+          awk -v header="## Version ${version}" '
+            { sub(/\r$/, "") }
+            /^## / { if (found) exit; if ($0 == header) { found = 1; next } }
             found { print }
-          ' CHANGELOG.md > release_notes.md
+          ' ChangeLog.md > release_notes.md
           if [[ ! -s release_notes.md ]]; then
-            echo "::warning::CHANGELOG.md has no section for version ${version}"
+            echo "::warning::ChangeLog.md has no section for version ${version}"
             echo "geoml ${version}" > release_notes.md
           fi
           cat release_notes.md

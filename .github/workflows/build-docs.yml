@@ -4,7 +4,13 @@ on:
   push:
     branches:
       - main
-      - documentation_extension
+    paths:
+      - 'docs/**'
+      - 'src/geoml/**'
+      - '.github/workflows/build-docs.yml'
+      - 'pyproject.toml'
+  # pull requests only build the documentation, they do not deploy it
+  pull_request:
     paths:
       - 'docs/**'
       - 'src/geoml/**'
@@ -15,9 +21,10 @@ on:
 permissions:
   contents: read
 
+# deployments run one after the other; a newer pull request build cancels an older one
 concurrency:
-  group: "pages"
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('docs-{0}', github.ref) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -59,18 +66,18 @@ jobs:
           retention-days: 5
 
       - name: Setup Pages
-        if: github.ref_name == 'main' || github.ref_name == 'documentation_extension'
+        if: github.ref == 'refs/heads/main'
         uses: actions/configure-pages@v4
 
       - name: Upload to GitHub Pages
-        if: github.ref_name == 'main' || github.ref_name == 'documentation_extension'
+        if: github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
           path: build/docs/html/
 
   deploy:
     name: Deploy to GitHub Pages
-    if: github.ref_name == 'main' || github.ref_name == 'documentation_extension'
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
