@@ -9,25 +9,21 @@ There are three ways to obtain geoml:
 
    This package is planned, but still work in progress.
 
-2. **GitHub release package.**
-
-   This is planned as an automatically generated package from GitHub CI. The
-   documentation is deployed through GitHub Pages; binary/source packages should
-   be attached to GitHub Releases.
-
-3. **Build from source.**
+2. **Build from source.**
 
    This is the recommended path for developers and for users who need the
    current repository state, Python bindings, tests, or documentation.
+
+3. **GitHub package.**
+
+   GitHub CI builds packages for Windows and Linux. Packages of released
+   versions are attached to the GitHub Releases, packages of the current
+   ``main`` branch can be downloaded from GitHub Actions.
 
 
 Conda Package
 -------------
 TODO
-
-GitHub Release Package
-----------------------
-TODO (also change order and put this after the building from source section)
 
 Building from Source
 --------------------
@@ -544,6 +540,35 @@ CMake Options
 ``GEOML_BUILD_EXAMPLES`` also exists, but the repository currently contains no
 ``examples`` directory, so setting it to ``ON`` makes the CMake configuration
 fail. Leave it ``OFF``.
+
+GitHub Package
+--------------
+
+GitHub CI builds a Windows package (``geoml-<version>-win64.zip``) and a Linux
+package (``geoml-<version>-Linux.tar.gz``). The Linux package is built on
+Ubuntu 22.04. Both packages contain the geoml library, the public headers and
+the CMake package files. They contain neither OpenCASCADE nor the Python
+bindings: OpenCASCADE must be installed as for a build from source (see
+`Build Dependencies`_), and the Python bindings must be built from source (see
+`Build Python Bindings`_).
+
+The packages are available in two places:
+
+* **Releases.** For every version tag ``v<version>``, CI drafts a GitHub
+  release with both packages. Once it is published, the packages are listed
+  under *Assets* on the `releases page
+  <https://github.com/DLR-SC/geoml/releases>`_.
+* **Development builds.** Every push to ``main`` and the nightly build store
+  the packages as artifacts ``win-package`` and ``linux-package`` of the run.
+  Open the `CI workflow for main branch
+  <https://github.com/DLR-SC/geoml/actions/workflows/main.yml>`_, select a
+  successful run and download the artifact from its *Artifacts* section.
+  Downloading artifacts requires a GitHub login, and GitHub deletes them after
+  the retention period of the repository.
+
+To use a package, extract it and add the extracted directory to
+``CMAKE_PREFIX_PATH`` when configuring your project, then continue as in
+`Use geoml from C++`_.
 
 Use geoml from C++
 ------------------
