@@ -178,7 +178,12 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          package=$(ls "$GITHUB_WORKSPACE"/build/geoml-*.zip "$GITHUB_WORKSPACE"/build/geoml-*.tar.gz 2>/dev/null | head -n 1)
+          # each platform builds only one of the two archive types; nullglob
+          # drops the pattern that does not match (ls would fail on it)
+          shopt -s nullglob
+          packages=("$GITHUB_WORKSPACE"/build/geoml-*.zip "$GITHUB_WORKSPACE"/build/geoml-*.tar.gz)
+          shopt -u nullglob
+          package=${packages[0]}
           app="$RUNNER_TEMP/geoml-app"
           mkdir -p "$app"
           cd "$app"
