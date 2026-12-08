@@ -177,7 +177,7 @@ and select with its selection predicate.
 
 The cases should follow the **modelling intention**, not necessarily the
 topology of the result. Selections formulated with topological, geometric and history
-predicates usually stay valid when the topology changes, so a new case is
+predicates often stay valid when the topology changes, so a new case is
 sometimes only needed where the intention itself changes. Selecting by index or by other
 topology-dependent properties instead forces a new case for every change of
 the topology: the number of cases grows quickly with the number of parameters,
