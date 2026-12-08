@@ -191,12 +191,17 @@ If you want to build the documentation, also install:
 
 .. code-block:: bash
 
-   conda install -c dlr-sc -c conda-forge doxygen=1.8.15 sphinx breathe sphinx-rtd-theme m2r "docutils<0.21"
+   conda install -c dlr-sc -c conda-forge doxygen=1.8.15 "sphinx<9" "breathe>=4.36" sphinx-rtd-theme m2r "docutils<0.21"
 
 Doxygen 1.8.15 is the version used by the Pixi environment and for the published
 documentation. Newer Doxygen versions name some C++ operators differently, so
 parts of the API reference are missing and Sphinx warns with
 ``doxygenfunction: Cannot find function "geoml::operator &&"``.
+
+Keep the versions of Sphinx and Breathe as given. Without them, Conda installs
+the newest Sphinx together with a very old Breathe, and the documentation build
+fails with ``AttributeError: module 'sphinx.domains.python' has no attribute
+'PyModulelevel'``.
 
 Run the following build commands from the geoml repository root, i.e. the
 directory that contains ``CMakeLists.txt``.

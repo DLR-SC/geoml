@@ -165,7 +165,7 @@ jobs:
           conda env create -f environment.yml
           conda activate geoml-bld
           conda install -c conda-forge ninja
-          conda install -c dlr-sc -c conda-forge doxygen=1.8.15 sphinx breathe sphinx-rtd-theme m2r "docutils<0.21"
+          conda install -c dlr-sc -c conda-forge doxygen=1.8.15 "sphinx<9" "breathe>=4.36" sphinx-rtd-theme m2r "docutils<0.21"
 
       - name: Build with Conda (build)
         run: |
