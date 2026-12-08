@@ -175,8 +175,8 @@ Because exactly one case applies, :math:`L` is the selection of that case. In
 code, evaluate the cases as Booleans, check that exactly one of them applies
 and select with its selection predicate.
 
-The cases should follow the **modelling intention**, not the topology of the
-result. Selections formulated with topological, geometric and history
+The cases should follow the **modelling intention**, not necessarily the
+topology of the result. Selections formulated with topological, geometric and history
 predicates usually stay valid when the topology changes, so a new case is only
 needed where the intention itself changes. Selecting by index or by other
 topology-dependent properties instead forces a new case for every change of
