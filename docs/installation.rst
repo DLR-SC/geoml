@@ -72,7 +72,7 @@ For documentation you additionally (to the minimal requirement) need:
 * m2r
 * docutils < 0.21
 
-Install Pixi or Conda
+Install Pixi or Conda 
 ^^^^^^^^^^^^^^^^^^^^^
 
 We recommend using either Pixi or Conda.
