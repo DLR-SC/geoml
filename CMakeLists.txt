@@ -106,6 +106,11 @@ if(GEOML_BUILD_TESTS)
   add_subdirectory(tests)
 endif(GEOML_BUILD_TESTS)
 
+option(GEOML_BUILD_GUI "Build geoml-gui, an interactive Qt application to experiment with geoml" OFF)
+if(GEOML_BUILD_GUI)
+  add_subdirectory(gui)
+endif(GEOML_BUILD_GUI)
+
 add_subdirectory(docs)
 
 option(GEOML_BUILD_EXAMPLES "Build geoml examples" OFF)
