@@ -129,6 +129,27 @@ TEST_F(FacesToBlend, g1_tangent_planes_match)
     EXPECT_LT(dv.X(), 0.);
 }
 
+TEST_F(FacesToBlend, beta_is_relative_to_gap)
+{
+    // at u = 0.5 the blend connects (0, 1, 0.5) on the cylinder with (-2, 3, 0.5) on the plane
+    const double gap = std::sqrt(8.);
+
+    for (double beta : {1., 0.5, 2.}) {
+        geoml::BlendSurfaceConnection start(cylinder_face, cylinder_edge, geoml::GContinuity::G1, true, beta);
+        geoml::BlendSurfaceConnection end(plane_face, plane_edge, geoml::GContinuity::G1, true, beta);
+
+        Handle(Geom_BSplineSurface) surface = geoml::BlendSurface(start, end).surface();
+
+        // for a Bezier curve of degree n, the start derivative is n * (P1 - P0) = n * beta * gap / n
+        gp_Pnt p;
+        gp_Vec du, dv_start, dv_end;
+        surface->D1(0.5, 0., p, du, dv_start);
+        EXPECT_NEAR(dv_start.Magnitude(), beta * gap, 1e-9);
+        surface->D1(0.5, 1., p, du, dv_end);
+        EXPECT_NEAR(dv_end.Magnitude(), beta * gap, 1e-9);
+    }
+}
+
 TEST_F(FacesToBlend, g2_cross_curvature_matches)
 {
     geoml::BlendSurfaceConnection start(cylinder_face, cylinder_edge, geoml::GContinuity::G2);

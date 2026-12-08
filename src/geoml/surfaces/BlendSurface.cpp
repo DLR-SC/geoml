@@ -130,7 +130,8 @@ BlendSurface::BlendSurface(BlendSurfaceConnection const& start, BlendSurfaceConn
     m_reverse_end = s0.Distance(e1) + s1.Distance(e0) < s0.Distance(e0) + s1.Distance(e1);
 }
 
-gp_Pnt BlendSurface::compute_control_point(int index, BlendSurfaceConnection const& side, Standard_Real s) const
+gp_Pnt BlendSurface::compute_control_point(int index, BlendSurfaceConnection const& side, Standard_Real s,
+                                           Standard_Real gap) const
 {
     gp_Pnt point;
     gp_Vec d1, d2;
@@ -143,6 +144,13 @@ gp_Pnt BlendSurface::compute_control_point(int index, BlendSurfaceConnection con
     if (d1.SquareMagnitude() < Precision::SquareConfusion()) {
         throw geoml::Error("Vanishing cross derivative along the edge to blend, the face is degenerated there", MATH_ERROR);
     }
+
+    // Reparametrize the cross-boundary curve of the face such that its speed is gap / degree.
+    // Then beta = gamma = 1 spreads the control points evenly over the gap, independent of the
+    // parametrization of the face. The curvature is invariant under this reparametrization.
+    const Standard_Real scale = gap / (m_degree * d1.Magnitude());
+    d1 *= scale;
+    d2 *= scale * scale;
 
     // d1 points away from the face, so the outward direction continues the face beyond the edge
     Standard_Real sign = side.m_outward_direction ? 1. : -1.;
@@ -163,16 +171,24 @@ gp_Pnt BlendSurface::compute_control_point(int index, BlendSurfaceConnection con
 
 std::vector<gp_Pnt> BlendSurface::control_points_at(Standard_Real s) const
 {
+    Standard_Real s_end = m_reverse_end ? 1. - s : s;
+
+    // the width of the gap between the two edges at this sample
+    const Standard_Real gap = m_start.point(s).Distance(m_end.point(s_end));
+    const bool needs_tangents = m_start.m_continuity != GContinuity::G0 || m_end.m_continuity != GContinuity::G0;
+    if (needs_tangents && gap < Precision::Confusion()) {
+        throw geoml::Error("The edges to blend touch each other, a G1 or G2 blend surface cannot be built there", MATH_ERROR);
+    }
+
     std::vector<gp_Pnt> cp_vec;
     cp_vec.reserve(m_degree + 1);
 
     for (int i = 0; i <= static_cast<int>(m_start.m_continuity); ++i) {
-        cp_vec.push_back(compute_control_point(i, m_start, s));
+        cp_vec.push_back(compute_control_point(i, m_start, s, gap));
     }
 
-    Standard_Real s_end = m_reverse_end ? 1. - s : s;
     for (int i = static_cast<int>(m_end.m_continuity); i >= 0; --i) {
-        cp_vec.push_back(compute_control_point(i, m_end, s_end));
+        cp_vec.push_back(compute_control_point(i, m_end, s_end, gap));
     }
 
     return cp_vec;

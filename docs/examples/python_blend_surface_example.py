@@ -49,12 +49,9 @@ upper_face = patch([
 lower_edge = edge_near(lower_face, gp_Pnt(2.0, 1.5, 0.3))
 upper_edge = edge_near(upper_face, gp_Pnt(4.0, 1.5, 1.35))
 
-# bridge the gap with a curvature continuous (G2) blend on both sides.
-# beta scales the face's derivative across the edge, which is about as long as the gap here
-# (about 2 units), so beta = 0.2 keeps the inner control rows well inside the gap.
-beta, gamma = 0.2, 1.0
-start = pygeoml.BlendSurfaceConnection(lower_face, lower_edge, pygeoml.GContinuity_G2, True, beta, gamma)
-end = pygeoml.BlendSurfaceConnection(upper_face, upper_edge, pygeoml.GContinuity_G2, True, beta, gamma)
+# bridge the gap with a curvature continuous (G2) blend on both sides
+start = pygeoml.BlendSurfaceConnection(lower_face, lower_edge, pygeoml.GContinuity_G2)
+end = pygeoml.BlendSurfaceConnection(upper_face, upper_edge, pygeoml.GContinuity_G2)
 
 blend_face = pygeoml.blend_surface(start, end)
 

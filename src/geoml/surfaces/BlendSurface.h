@@ -55,10 +55,14 @@ namespace geoml
  *                   the curvature of the cross-boundary curves.
  * @param outward_direction Only relevant for G1 or higher. If true (default value), the blend surface continues
  *                          the face beyond the edge, away from the face. If false, it starts by folding back over the face.
- * @param beta Only relevant for G1 or higher. Scales the distance of the second row of control points from the edge,
- *             like beta in geoml::BlendCurveConnection.
- * @param gamma Only relevant for G2. Scales the tangential distance of the third row of control points from the edge,
- *              like gamma in geoml::BlendCurveConnection.
+ * @param beta Only relevant for G1 or higher. The second row of control points lies at the distance
+ *             beta * gap / degree from the edge, in the face's tangent direction across the edge. Here gap is the
+ *             distance between the two edges at that point and degree is the degree of the blend surface across
+ *             the gap. Unlike beta in geoml::BlendCurveConnection, it does not depend on the parametrization
+ *             of the face: with beta = gamma = 1 (default values), the control points are spread evenly over the gap.
+ *             Larger values make the blend follow the face further, smaller values turn it sooner.
+ * @param gamma Only relevant for G2. The third row of control points lies at the tangential distance
+ *              2 * gamma * beta * gap / degree from the edge.
  */
 class BlendSurfaceConnection
 {
@@ -142,7 +146,8 @@ private:
 
     GEOML_API_EXPORT std::vector<gp_Pnt> control_points_at(Standard_Real s) const;
 
-    GEOML_API_EXPORT gp_Pnt compute_control_point(int index, BlendSurfaceConnection const& side, Standard_Real s) const;
+    GEOML_API_EXPORT gp_Pnt compute_control_point(int index, BlendSurfaceConnection const& side, Standard_Real s,
+                                                  Standard_Real gap) const;
 
     BlendSurfaceConnection m_start;
     BlendSurfaceConnection m_end;
