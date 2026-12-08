@@ -128,7 +128,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: "windows-latest"
+          # geoml is a static library, which can only be linked with the MSVC
+          # version it was built with or a newer one. windows-latest builds with
+          # Visual Studio 2026, so the package would not work with Visual Studio 2022.
+          - os: "windows-2022"
             artifact: "win-package"
             generator: "ZIP"
           # the older glibc of ubuntu 22.04 makes the package usable on more systems
