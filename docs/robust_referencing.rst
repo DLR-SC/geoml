@@ -184,19 +184,40 @@ the topology: the number of cases grows quickly with the number of parameters,
 and the cases have to cover parameter ranges that are irrelevant for the
 intention.
 
-For example, "fillet what remains of the frontal upper edge :math:`X` after
-cutting a notch into it at position :math:`d`" needs only one case for all
-:math:`d`, with :math:`\mathit{Case}_1 = \mathit{true}`:
+For example, consider the following parametric model: a small box :math:`B`
+is moved along the frontal upper edge :math:`X` of a big box by the parameter
+:math:`d` and subtracted from the big box. Depending on :math:`d`, :math:`B`
+misses the big box, cuts a notch into the middle of :math:`X` and splits it
+into two pieces, or cuts away one end of :math:`X`. The topology of the result
+therefore changes with :math:`d`.
+
+The modelling intention "fillet what remains of :math:`X`" nevertheless needs
+only one case for all :math:`d`, with :math:`\mathit{Case}_1 = \mathit{true}`:
 
 .. math::
 
    L = \mathit{is\_descendent\_of}(X)
 
+because the remaining pieces of :math:`X` are its descendents in every
+variant.
+
+.. figure:: _static/examples/one_case_example.png
+   :alt: The big box for d = -3, d = 4 and d = 9
+   :width: 800px
+   :align: center
+
+   The small box :math:`B` (grey outline) at three positions :math:`d`. Left:
+   :math:`B` misses the big box and :math:`X` is filleted as a whole. Middle:
+   :math:`B` splits :math:`X` into two pieces, both are filleted. Right:
+   :math:`B` cuts away one end of :math:`X`, the remaining piece is filleted.
+   The fillet faces are shown in orange.
+
 Example with two cases
 ^^^^^^^^^^^^^^^^^^^^^^
 
-A box :math:`B` of size 2, moved along the frontal upper edge :math:`X` of a
-box by the parameter :math:`d`, is subtracted from the box. Depending on
+This example uses the same model as above, with a different modelling
+intention: a box :math:`B` of size 2, moved along the frontal upper edge
+:math:`X` of a box by the parameter :math:`d`, is subtracted from the box. Depending on
 :math:`d`, it cuts a notch into :math:`X` or misses the box. The modelling
 intention is:
 
