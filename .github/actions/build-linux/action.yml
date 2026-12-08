@@ -34,9 +34,14 @@ runs:
       with:
         timeout_minutes: 10
         max_attempts: 3
+        # apt-get sometimes stalls on the Ubuntu mirror. The retry action cannot
+        # kill a process started with sudo, so `sudo timeout` ends a stalled
+        # attempt itself and set -e makes the retry action see the failure.
         command: |
-          sudo apt-get update -qq
-          sudo apt-get install -y ccache lcov gcovr cmake cmake-data sshpass mesa-common-dev libglu1-mesa-dev
+          set -e
+          apt="sudo timeout 240 apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3"
+          $apt update -qq
+          $apt install -y ccache lcov gcovr cmake cmake-data sshpass mesa-common-dev libglu1-mesa-dev
           echo "/usr/lib/ccache" >> $GITHUB_PATH
 
     - name: Setup miniconda
