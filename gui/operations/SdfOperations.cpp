@@ -4,9 +4,14 @@
 
 #include "operations/Operations.h"
 
+#include "sdf/SdfBrep.h"
 #include "sdf/SdfGrid.h"
 
 #include <geoml/naming_choosing/Shape.h>
+#include <topology/Operation.h>
+
+#include <map>
+#include <unordered_map>
 
 namespace gui
 {
@@ -25,6 +30,96 @@ sdf::V3 v3(gp_Vec const& v)
 }
 
 constexpr double degree = M_PI / 180.0;
+
+// The B-rep of an SDF solid as a geoml operation: its faces get the history of where they come from. A face of
+// a converted shape descends from the face of that shape it lies on (which has its own history), a fillet face
+// of a smooth boolean from the faces of both sides. Every face is tagged with the name of the object it comes
+// from: "sdf: <name>", fillets "sdf fillet" and "sdf fillet of: <name>" for both sides.
+class SdfBrepOperation : public geoml::Operation<SdfBrepOperation>
+{
+public:
+    SdfBrepOperation(sdf::SdfBrep brep, std::map<sdf::Node const*, std::string> names,
+                     std::vector<geoml::Shape> const& inputs)
+        : geoml::Operation<SdfBrepOperation>(inputs), m_brep(std::move(brep)), m_names(std::move(names))
+    {
+    }
+
+    geoml::Shape perform() const { return geoml::Shape(m_brep.shape); }
+
+    void map_subshapes(geoml::Shape& result)
+    {
+        std::unordered_map<void const*, size_t> index;
+        for (size_t i = 0; i < m_brep.faces.size(); ++i) {
+            index.emplace(m_brep.faces[i].TShape().get(), i);
+        }
+        visitFaces(result, [&](geoml::Shape& face) {
+            auto it = index.find(face.shape().TShape().get());
+            if (it == index.end()) {
+                return;
+            }
+            sdf::Tag const& tag = m_brep.origins[it->second];
+            if (tag.b.leaf) {
+                face.add_meta_tag("sdf fillet");
+                for (sdf::Origin const& o : {tag.a, tag.b}) {
+                    face.add_meta_tag("sdf fillet of: " + nameOf(o));
+                    addOrigins(face, o);
+                }
+            }
+            else {
+                face.add_meta_tag("sdf: " + nameOf(tag.a));
+                addOrigins(face, tag.a);
+            }
+        });
+    }
+
+private:
+    template <typename F>
+    static void visitFaces(geoml::Shape& s, F const& f)
+    {
+        if (s.is_type(TopAbs_FACE)) {
+            f(s);
+            return;
+        }
+        for (geoml::Shape& child : s.direct_subshapes()) {
+            visitFaces(child, f);
+        }
+    }
+
+    std::string nameOf(sdf::Origin const& o) const
+    {
+        if (auto source = std::static_pointer_cast<SdfSource const>(o.leaf->source())) {
+            return source->name;
+        }
+        auto it = m_names.find(o.leaf);
+        return it != m_names.end() ? it->second : o.leaf->describe();
+    }
+
+    // the face of the converted shape the origin lies on, as a subshape of that shape (with its history)
+    void addOrigins(geoml::Shape& face, sdf::Origin const& o)
+    {
+        auto source = std::static_pointer_cast<SdfSource const>(o.leaf->source());
+        sdf::Grid const* grid = o.leaf->asGrid();
+        if (!source || !grid || o.part < 0 || o.part >= int(grid->sourceFaces().size())) {
+            return;
+        }
+        TopoDS_Shape const& target = grid->sourceFaces()[o.part];
+        auto& faces = m_sourceFaces[source.get()];
+        if (faces.empty()) {
+            geoml::Shape all = source->shape.select_subshapes([](geoml::Shape const& s) { return s.is_type(TopAbs_FACE); });
+            faces = all.direct_subshapes();
+        }
+        for (geoml::Shape const& candidate : faces) {
+            if (candidate.is_same(target)) {
+                add_origin(face, candidate);
+                return;
+            }
+        }
+    }
+
+    sdf::SdfBrep m_brep;
+    std::map<sdf::Node const*, std::string> m_names;
+    std::map<void const*, std::vector<geoml::Shape>> m_sourceFaces;
+};
 
 } // namespace
 
@@ -271,11 +366,51 @@ void registerSdfOperations(OperationRegistry& r)
                                  "0 auto (closed: solid, open: wall), 1 solid, 2 wall, 3 side behind the surface", 0,
                                  3)},
                  [](Arguments const& a) -> OperationResult {
-                     return sdf::gridNode(sdf::gridFromShape(a.shape("shape").shape(), a.integer("resolution"),
+                     geoml::Shape shape = a.shape("shape");
+                     return sdf::gridNode(sdf::gridFromShape(shape.shape(), a.integer("resolution"),
                                                              a.real("thickness"),
-                                                             static_cast<sdf::SurfaceMode>(a.integer("mode"))));
+                                                             static_cast<sdf::SurfaceMode>(a.integer("mode"))),
+                                          std::make_shared<SdfSource>(SdfSource{shape, a.objectName(a.ref("shape"))}));
                  },
                  {"shape"});
+
+    addOperation(
+        r, conv, "to B-rep (faces by origin)", "sdf::SdfBrep sdf::brepOf(NodePtr solid, Box3 box, int resolution)",
+        "The boundary representation of an SDF solid: its surface, meshed, splits into faces by where it comes "
+        "from (a primitive, a face of a converted shape, a wall of a shell, a copy of a pattern, or the fillet of "
+        "a smooth boolean between two of them); where faces meet there are edges and vertices. The faces are "
+        "triangulations, the edges polylines, with a real topology (shared edges, a closed shell, a solid). "
+        "Faces carry history: a face of a converted shape descends from the face of that shape it lies on, so "
+        "history predicates (is_descendent_of_subshape_in ...) select SDF faces; and tags: \"sdf: <object>\", "
+        "fillets \"sdf fillet\" and \"sdf fillet of: <object>\" (predicate has_tag).",
+        {param::ref("solid", solidDoc), param::integer("resolution", 120, "Grid cells along the longest side", 8, 400)},
+        [](Arguments const& a) -> OperationResult {
+            sdf::NodePtr node = a.sdf("solid");
+            sdf::SdfBrep brep = sdf::brepOf(node, node->bounds(), a.integer("resolution"));
+            if (brep.faces.empty()) {
+                throw std::runtime_error("the solid is empty");
+            }
+            // the shapes the grids were made from are the inputs of the operation
+            std::vector<geoml::Shape> inputs;
+            std::vector<sdf::NodePtr> stack{node};
+            std::map<sdf::Node const*, bool> seen;
+            while (!stack.empty()) {
+                sdf::NodePtr n = stack.back();
+                stack.pop_back();
+                if (seen[n.get()]) {
+                    continue;
+                }
+                seen[n.get()] = true;
+                if (auto source = std::static_pointer_cast<SdfSource const>(n->source())) {
+                    inputs.push_back(source->shape);
+                }
+                for (auto const& c : n->children()) {
+                    stack.push_back(c);
+                }
+            }
+            return SdfBrepOperation(std::move(brep), a.sdfNames(), inputs).value();
+        },
+        {"solid"});
 
     addOperation(r, conv, "to mesh (SDF to triangles)",
                  "sdf::meshToShape(sdf::meshNode(Node const& solid, Box3 box, int resolution))",

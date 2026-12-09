@@ -129,6 +129,50 @@ private:
     std::map<Node const*, std::string> m_functions;
 };
 
+/// Where a surface point of a tree comes from: a leaf (primitive, lattice or grid), which surface of it (part:
+/// the face of a converted shape; side: the inner or outer wall of a shell) and which copy of a pattern.
+struct Origin
+{
+    Node const* leaf = nullptr;
+    int part = 0;
+    int side = 0;
+    long long copy = 0;
+    bool operator==(Origin const& o) const { return leaf == o.leaf && part == o.part && side == o.side && copy == o.copy; }
+    bool operator!=(Origin const& o) const { return !(*this == o); }
+    bool operator<(Origin const& o) const
+    {
+        if (leaf != o.leaf) return leaf < o.leaf;
+        if (part != o.part) return part < o.part;
+        if (side != o.side) return side < o.side;
+        return copy < o.copy;
+    }
+};
+
+/// The origin of the surface at a point: a, and in a smooth blend also b with the blend weight (0: only a, up
+/// to 1 in the middle of the fillet).
+struct Tag
+{
+    Origin a;
+    Origin b;
+    double blend = 0;
+    /// Marks the copy i of a pattern.
+    void addCopy(int i)
+    {
+        a.copy = a.copy * 1009 + i + 1;
+        if (b.leaf) {
+            b.copy = b.copy * 1009 + i + 1;
+        }
+    }
+    /// Marks the inner (s = 1) or outer (0) wall of a shell.
+    void addSide(int s)
+    {
+        a.side = a.side * 3 + s + 1;
+        if (b.leaf) {
+            b.side = b.side * 3 + s + 1;
+        }
+    }
+};
+
 class Node
 {
 public:
@@ -136,6 +180,17 @@ public:
 
     /// The signed distance (or a lower bound of it) at p.
     virtual double eval(V3 const& p) const = 0;
+    /// A grid leaf: its grid; nullptr for other nodes.
+    virtual Grid const* asGrid() const { return nullptr; }
+    /// What a leaf was made from (e.g. the shape a grid was converted from), for its user; may be nullptr.
+    virtual std::shared_ptr<void const> source() const { return nullptr; }
+    /// eval, and where the nearest surface comes from (for faces of SDF solids).
+    virtual double evalTag(V3 const& p, Tag& tag) const
+    {
+        tag = Tag();
+        tag.a.leaf = this;
+        return eval(p);
+    }
     /// A box containing the solid; infinite for unbounded solids.
     virtual Box3 bounds() const = 0;
     /// Emits the body of "float <name>(vec3 p)".
@@ -179,7 +234,8 @@ enum class Tpms
 NodePtr lattice(Tpms type, double cellSize, double thickness, bool sheet, V3 origin = V3());
 
 /// A BRep shape (or mesh) converted to a distance grid.
-NodePtr gridNode(GridPtr grid);
+/// source: what the grid was made from, kept for the user (see Node::source).
+NodePtr gridNode(GridPtr grid, std::shared_ptr<void const> source = nullptr);
 
 // ---- operations; smoothness > 0 blends with a fillet of about that size
 NodePtr unite(std::vector<NodePtr> nodes, double smoothness = 0);

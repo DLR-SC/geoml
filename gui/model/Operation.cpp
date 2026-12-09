@@ -402,7 +402,26 @@ sdf::NodePtr Arguments::sdfOf(ObjectRef const& r) const
         }
     }
     geoml::Shape s = m_document.shape(r);
-    return sdf::gridNode(sdf::gridFromShape(s.shape(), sdfResolution));
+    return sdf::gridNode(sdf::gridFromShape(s.shape(), sdfResolution),
+                         std::make_shared<SdfSource>(SdfSource{s, objectName(r)}));
+}
+
+std::string Arguments::objectName(ObjectRef const& r) const
+{
+    ModelObject const* o = m_document.object(r.objectId);
+    return o ? o->name : std::string();
+}
+
+std::map<sdf::Node const*, std::string> Arguments::sdfNames() const
+{
+    std::map<sdf::Node const*, std::string> names;
+    for (int row = 0; row < m_document.count(); ++row) {
+        ModelObject const& o = m_document.at(row);
+        if (auto node = std::get_if<sdf::NodePtr>(&o.result)) {
+            names.emplace(node->get(), o.name);
+        }
+    }
+    return names;
 }
 
 sdf::NodePtr Arguments::sdf(std::string const& name) const

@@ -157,8 +157,8 @@ public:
         build(0, static_cast<int>(m_tris.size()));
     }
 
-    /// min(best2, the squared distance from p to the nearest triangle)
-    double nearest2(V3 const& p, double best2) const
+    /// min(best2, the squared distance from p to the nearest triangle); index: that triangle, if nearer
+    double nearest2(V3 const& p, double best2, int* index = nullptr) const
     {
         int stack[96];
         int sp = 0;
@@ -171,7 +171,13 @@ public:
             if (n.count > 0) {
                 for (int i = n.first; i < n.first + n.count; ++i) {
                     Tri const& t = m_tris[m_order[i]];
-                    best2 = std::min(best2, pointTriangleDist2(p, t.a, t.b, t.c));
+                    double d2 = pointTriangleDist2(p, t.a, t.b, t.c);
+                    if (d2 < best2) {
+                        best2 = d2;
+                        if (index) {
+                            *index = m_order[i];
+                        }
+                    }
                 }
                 continue;
             }
@@ -291,6 +297,30 @@ private:
 
 } // namespace
 
+struct FaceLocator
+{
+    explicit FaceLocator(std::vector<Tri> tris) : bvh(std::move(tris)) {}
+    Bvh bvh;
+    std::vector<int> faceIds;
+    std::vector<TopoDS_Shape> faces;
+};
+
+std::vector<TopoDS_Shape> const& Grid::sourceFaces() const
+{
+    static std::vector<TopoDS_Shape> const none;
+    return m_faces ? m_faces->faces : none;
+}
+
+int Grid::nearestFace(V3 const& p) const
+{
+    if (!m_faces) {
+        return -1;
+    }
+    int index = -1;
+    m_faces->bvh.nearest2(p, 1e300, &index);
+    return index >= 0 && index < int(m_faces->faceIds.size()) ? m_faces->faceIds[index] : -1;
+}
+
 GridPtr gridFromMesh(TriangleMesh const& mesh, int resolution, double thickness)
 {
     return gridFromMesh(mesh, resolution, thickness, thickness > 0 ? SurfaceMode::Wall : SurfaceMode::Solid);
@@ -344,7 +374,14 @@ GridPtr gridFromMesh(TriangleMesh const& mesh, int resolution, double thickness,
     for (auto const& t : mesh.triangles) {
         tris.push_back({mesh.vertices[t[0]], mesh.vertices[t[1]], mesh.vertices[t[2]]});
     }
-    Bvh bvh(std::move(tris));
+    auto locator = std::make_shared<FaceLocator>(std::move(tris));
+    Bvh const& bvh = locator->bvh;
+    if (mesh.faceIds.size() == mesh.triangles.size() && !mesh.faces.empty()) {
+        // the grid remembers the faces: SDF faces can name the BRep faces they come from
+        locator->faceIds = mesh.faceIds;
+        locator->faces = mesh.faces;
+        grid->setFaceLocator(locator);
+    }
 
     auto& values = grid->values();
     int nx = n[0], ny = n[1], nz = n[2];
@@ -471,6 +508,8 @@ TriangleMesh triangulate(TopoDS_Shape const& shape, double deflection, bool norm
             StdPrs_ToolTriangulatedShape::ComputeNormals(face, tri);
         }
         int base = static_cast<int>(mesh.vertices.size());
+        int faceId = static_cast<int>(mesh.faces.size());
+        mesh.faces.push_back(face);
         for (int i = 1; i <= tri->NbNodes(); ++i) {
             gp_Pnt p = tri->Node(i).Transformed(trsf);
             mesh.vertices.emplace_back(p.X(), p.Y(), p.Z());
@@ -492,6 +531,7 @@ TriangleMesh triangulate(TopoDS_Shape const& shape, double deflection, bool norm
                 std::swap(b, c);
             }
             mesh.triangles.push_back({base + a - 1, base + b - 1, base + c - 1});
+            mesh.faceIds.push_back(faceId);
         }
         if (normals && !tri->HasNormals()) {
             for (int t = static_cast<int>(mesh.triangles.size()) - tri->NbTriangles(); t < int(mesh.triangles.size()); ++t) {

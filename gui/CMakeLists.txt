@@ -32,6 +32,8 @@ set(GEOML_GUI_SOURCES
     sdf/Sdf.cpp
     sdf/SdfGrid.h
     sdf/SdfGrid.cpp
+    sdf/SdfBrep.h
+    sdf/SdfBrep.cpp
 
     render/RenderScene.h
     render/RenderEngine.h

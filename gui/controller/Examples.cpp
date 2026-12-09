@@ -1232,6 +1232,30 @@ int mouldInsert(Document& doc)
     int cooled = doc.addObject("SDF operations/difference", {R(insertSdf), RefList{R(channels)}, 0.4},
                                "insert with conformal cooling");
     doc.setColor(cooled, steel);
+
+    // ---- back to BRep, with history: the B-rep of the SDF insert. Its faces descend from the faces of the
+    // shapes the grids were made from, so the history predicate works on SDF faces too. Both the moulding
+    // surface and the channel walls descend from the part (the channels were made from the distance to the
+    // cavity); the tag of the object a face comes from tells them apart.
+    int brep = doc.addObject("SDF conversions/to B-rep (faces by origin)", {R(cooled), 140}, "insert B-rep (SDF faces)");
+    doc.setColor(brep, steel);
+    doc.setVisible(brep, false);
+    doc.setVisible(cooled, true);
+    int fromInsert = doc.addObject("Predicates/has_tag", {std::string("sdf: insert (BRep)")}, "has_tag sdf: insert (BRep)");
+    int moulding = doc.addObject("Shape (naming & choosing)/select_subshapes",
+                                 {R(brep), R(andOf(doc, cavityFace, fromInsert, "moulding face?")), unlimited},
+                                 "moulding surface (SDF faces)");
+    doc.setColor(moulding, Color{0.85, 0.20, 0.20});
+    doc.setVisible(moulding, false);
+    int notInsert = doc.addObject("Predicates/operator! (not)", {R(fromInsert)}, "not from the insert");
+    int walls = doc.addObject("Shape (naming & choosing)/select_subshapes",
+                              {R(brep), R(andOf(doc, cavityFace, notInsert, "channel wall?")), unlimited},
+                              "cooling channel walls (SDF faces)");
+    doc.setColor(walls, Color{0.15, 0.45, 0.90});
+    doc.setVisible(walls, false);
+    doc.addObject("Shape (naming & choosing)/size", {R(moulding)}, "number of moulding faces");
+    doc.addObject("Shape (naming & choosing)/size", {R(walls)}, "number of channel wall faces");
+
     doc.setVisible(insert, false);
     doc.setVisible(cavity, true);
     return fillet;

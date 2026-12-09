@@ -136,6 +136,25 @@ private:
     double m_r;
 };
 
+// which surface of a cylinder or cone frustum from a to b is nearest: the side (0), the cap at a (1) or at b (2)
+int capPart(V3 const& p, V3 const& a, V3 const& b, double ra, double rb)
+{
+    V3 axis = b - a;
+    double len = length(axis);
+    double t = dot(p - a, axis) / (len * len);
+    double x = length((p - a) - axis * t);
+    double r = ra + (rb - ra) * std::clamp(t, 0.0, 1.0);
+    double side = std::fabs(x - r);
+    double cap = std::fabs(t < 0.5 ? t : 1 - t) * len;
+    if (x < r && cap < side) {
+        return t < 0.5 ? 1 : 2;
+    }
+    if (x >= r && (t < 0 || t > 1)) {
+        return t < 0.5 ? 1 : 2;
+    }
+    return 0;
+}
+
 class BoxNode : public Node
 {
 public:
@@ -144,6 +163,16 @@ public:
         m_r = std::clamp(r, 0.0, std::fmin(m_half.x, std::fmin(m_half.y, m_half.z)));
     }
     double eval(V3 const& p) const override { return sdBox(p - m_c, m_half, m_r); }
+    double evalTag(V3 const& p, Tag& tag) const override
+    {
+        // six faces: the side the point is nearest to (rounded edges split in the middle)
+        tag = Tag();
+        tag.a.leaf = this;
+        V3 q = vabs(p - m_c) - m_half;
+        int axis = q.x >= q.y && q.x >= q.z ? 0 : (q.y >= q.z ? 1 : 2);
+        tag.a.part = axis * 2 + (p[axis] > m_c[axis] ? 1 : 0);
+        return eval(p);
+    }
     Box3 bounds() const override { return Box3::around(m_c, m_half); }
     void glsl(Codegen& cg, std::string const& name) const override
     {
@@ -169,6 +198,16 @@ public:
     double eval(V3 const& p) const override
     {
         return m_capsule ? sdCapsule(p, m_a, m_b, m_r) : sdCylinder(p, m_a, m_b, m_r);
+    }
+    double evalTag(V3 const& p, Tag& tag) const override
+    {
+        // a cylinder: the side (0) and the caps at a (1) and b (2)
+        tag = Tag();
+        tag.a.leaf = this;
+        if (!m_capsule) {
+            tag.a.part = capPart(p, m_a, m_b, m_r, m_r);
+        }
+        return eval(p);
     }
     Box3 bounds() const override
     {
@@ -200,6 +239,13 @@ public:
         }
     }
     double eval(V3 const& p) const override { return sdCone(p, m_a, m_b, m_ra, m_rb); }
+    double evalTag(V3 const& p, Tag& tag) const override
+    {
+        tag = Tag();
+        tag.a.leaf = this;
+        tag.a.part = capPart(p, m_a, m_b, m_ra, m_rb);
+        return eval(p);
+    }
     Box3 bounds() const override
     {
         Box3 b;
@@ -294,9 +340,18 @@ private:
 class GridNode : public Node
 {
 public:
-    explicit GridNode(GridPtr grid) : m_grid(std::move(grid)) {}
+    GridNode(GridPtr grid, std::shared_ptr<void const> source) : m_grid(std::move(grid)), m_source(std::move(source)) {}
     GridPtr const& grid() const { return m_grid; }
+    Grid const* asGrid() const override { return m_grid.get(); }
+    std::shared_ptr<void const> source() const override { return m_source; }
     double eval(V3 const& p) const override { return m_grid->eval(p); }
+    double evalTag(V3 const& p, Tag& tag) const override
+    {
+        tag = Tag();
+        tag.a.leaf = this;
+        tag.a.part = std::max(m_grid->nearestFace(p), 0);
+        return m_grid->eval(p);
+    }
     Box3 bounds() const override { return m_grid->solidBounds(); }
     void glsl(Codegen& cg, std::string const& name) const override
     {
@@ -315,6 +370,7 @@ public:
 
 private:
     GridPtr m_grid;
+    std::shared_ptr<void const> m_source;
 };
 
 // ---- operations
@@ -363,6 +419,43 @@ public:
             case Op::Intersection: d = smoothMax(d, e, m_k); break;
             case Op::Difference: d = smoothMax(d, -e, m_k); break;
             }
+        }
+        return d;
+    }
+    double evalTag(V3 const& p, Tag& tag) const override
+    {
+        double d = m_nodes[0]->evalTag(p, tag);
+        for (size_t i = 1; i < m_nodes.size(); ++i) {
+            Box3 const& b = m_boxes[i];
+            bool finite = !b.isInfinite() && !b.isEmpty();
+            double boxDistance = finite ? length(vmax(vmax(b.lo - p, p - b.hi), V3())) : 0.0;
+            if (m_op == Op::Union && finite && boxDistance > d + m_k) {
+                continue;
+            }
+            if (m_op == Op::Difference && finite && boxDistance > -d + m_k) {
+                continue;
+            }
+            Tag t;
+            double e = m_nodes[i]->evalTag(p, t);
+            if (m_op == Op::Difference) {
+                e = -e;
+            }
+            // the active one: the smaller for a union, the larger otherwise
+            bool takeNew = m_op == Op::Union ? e < d : e > d;
+            double h = m_k > 0 ? std::fmax(m_k - std::fabs(d - e), 0.0) / m_k : 0.0;
+            double result = m_op == Op::Union ? smoothMin(d, e, m_k) : smoothMax(d, e, m_k);
+            if (h > 0) {
+                Origin other = takeNew ? tag.a : t.a;
+                if (takeNew) {
+                    tag = t;
+                }
+                tag.b = other;
+                tag.blend = h;
+            }
+            else if (takeNew) {
+                tag = t;
+            }
+            d = result;
         }
         return d;
     }
@@ -425,6 +518,7 @@ class Offset : public Node
 public:
     Offset(NodePtr n, double d) : m_n(std::move(n)), m_d(d) {}
     double eval(V3 const& p) const override { return m_n->eval(p) - m_d; }
+    double evalTag(V3 const& p, Tag& tag) const override { return m_n->evalTag(p, tag) - m_d; }
     Box3 bounds() const override { return m_d > 0 ? m_n->bounds().grown(m_d) : m_n->bounds(); }
     void glsl(Codegen& cg, std::string const& name) const override
     {
@@ -451,6 +545,28 @@ public:
         case ShellSide::Centered: return std::fabs(d) - 0.5 * m_t;
         default: return std::fmax(-d, d - m_t);
         }
+    }
+    double evalTag(V3 const& p, Tag& tag) const override
+    {
+        double d = m_n->evalTag(p, tag);
+        double r;
+        int inner;
+        switch (m_side) {
+        case ShellSide::Inward:
+            r = std::fmax(d, -(d + m_t));
+            inner = d < -(d + m_t);
+            break;
+        case ShellSide::Centered:
+            r = std::fabs(d) - 0.5 * m_t;
+            inner = d < 0;
+            break;
+        default:
+            r = std::fmax(-d, d - m_t);
+            inner = -d > d - m_t;
+            break;
+        }
+        tag.addSide(inner);
+        return r;
     }
     Box3 bounds() const override
     {
@@ -486,6 +602,7 @@ class Translate : public Node
 public:
     Translate(NodePtr n, V3 v) : m_n(std::move(n)), m_v(v) {}
     double eval(V3 const& p) const override { return m_n->eval(p - m_v); }
+    double evalTag(V3 const& p, Tag& tag) const override { return m_n->evalTag(p - m_v, tag); }
     Box3 bounds() const override
     {
         return transformBox(m_n->bounds(), [this](V3 const& c) { return c + m_v; });
@@ -512,6 +629,7 @@ public:
         m_rt = m_r.transposed();
     }
     double eval(V3 const& p) const override { return m_n->eval(m_rt * (p - m_c) + m_c); }
+    double evalTag(V3 const& p, Tag& tag) const override { return m_n->evalTag(m_rt * (p - m_c) + m_c, tag); }
     Box3 bounds() const override
     {
         return transformBox(m_n->bounds(), [this](V3 const& c) { return m_r * (c - m_c) + m_c; });
@@ -537,6 +655,7 @@ class Scale : public Node
 public:
     Scale(NodePtr n, V3 c, double s) : m_n(std::move(n)), m_c(c), m_s(std::fabs(s) < 1e-12 ? 1e-12 : std::fabs(s)) {}
     double eval(V3 const& p) const override { return m_n->eval((p - m_c) / m_s + m_c) * m_s; }
+    double evalTag(V3 const& p, Tag& tag) const override { return m_n->evalTag((p - m_c) / m_s + m_c, tag) * m_s; }
     Box3 bounds() const override
     {
         return transformBox(m_n->bounds(), [this](V3 const& c) { return (c - m_c) * m_s + m_c; });
@@ -563,6 +682,18 @@ public:
     MirrorCopy(NodePtr n, V3 c, V3 normal) : m_n(std::move(n)), m_c(c), m_normal(normalize(normal)) {}
     V3 reflect(V3 const& p) const { return p - m_normal * (2 * dot(p - m_c, m_normal)); }
     double eval(V3 const& p) const override { return std::fmin(m_n->eval(p), m_n->eval(reflect(p))); }
+    double evalTag(V3 const& p, Tag& tag) const override
+    {
+        Tag t;
+        double a = m_n->evalTag(p, tag), b = m_n->evalTag(reflect(p), t);
+        if (b < a) {
+            tag = t;
+            tag.addCopy(1);
+            return b;
+        }
+        tag.addCopy(0);
+        return a;
+    }
     Box3 bounds() const override
     {
         Box3 b = m_n->bounds();
@@ -602,6 +733,21 @@ public:
         double i0 = std::clamp(std::round(t), 0.0, double(m_count - 1));
         double i1 = std::clamp(t > i0 ? i0 + 1 : i0 - 1, 0.0, double(m_count - 1));
         return std::fmin(m_n->eval(p - m_step * i0), m_n->eval(p - m_step * i1));
+    }
+    double evalTag(V3 const& p, Tag& tag) const override
+    {
+        double t = dot(p - m_center, m_step) / dot(m_step, m_step);
+        double i0 = std::clamp(std::round(t), 0.0, double(m_count - 1));
+        double i1 = std::clamp(t > i0 ? i0 + 1 : i0 - 1, 0.0, double(m_count - 1));
+        Tag t1;
+        double a = m_n->evalTag(p - m_step * i0, tag), b = m_n->evalTag(p - m_step * i1, t1);
+        if (b < a) {
+            tag = t1;
+            tag.addCopy(int(i1));
+            return b;
+        }
+        tag.addCopy(int(i0));
+        return a;
     }
     Box3 bounds() const override
     {
@@ -653,6 +799,25 @@ public:
         double d = 1e30;
         for (int j = 0; j < 2; ++j) {
             d = std::fmin(d, m_n->eval(m_c + rotateAround(q, m_a, -(i0 + j) * sector)));
+        }
+        return d;
+    }
+    double evalTag(V3 const& p, Tag& tag) const override
+    {
+        V3 q = p - m_c;
+        double sector = twoPi / m_count;
+        double a = std::atan2(dot(q, m_w), dot(q, m_u)) - m_angle0;
+        double i0 = std::floor(a / sector);
+        double d = 1e30;
+        for (int j = 0; j < 2; ++j) {
+            Tag t;
+            double e = m_n->evalTag(m_c + rotateAround(q, m_a, -(i0 + j) * sector), t);
+            if (e < d) {
+                d = e;
+                tag = t;
+                int copy = static_cast<int>(std::fmod(std::fmod(i0 + j, m_count) + m_count, m_count));
+                tag.addCopy(copy);
+            }
         }
         return d;
     }
@@ -720,6 +885,11 @@ public:
     {
         V3 q = p - m_c;
         return m_n->eval(m_c + rotateAround(q, m_a, -m_rate * dot(q, m_a))) * m_scale;
+    }
+    double evalTag(V3 const& p, Tag& tag) const override
+    {
+        V3 q = p - m_c;
+        return m_n->evalTag(m_c + rotateAround(q, m_a, -m_rate * dot(q, m_a)), tag) * m_scale;
     }
     Box3 bounds() const override
     {
@@ -904,7 +1074,10 @@ NodePtr lattice(Tpms type, double cell, double thickness, bool sheet, V3 origin)
 {
     return std::make_shared<Lattice>(type, cell, thickness, sheet, origin);
 }
-NodePtr gridNode(GridPtr grid) { return std::make_shared<GridNode>(std::move(grid)); }
+NodePtr gridNode(GridPtr grid, std::shared_ptr<void const> source)
+{
+    return std::make_shared<GridNode>(std::move(grid), std::move(source));
+}
 
 NodePtr unite(std::vector<NodePtr> nodes, double k)
 {

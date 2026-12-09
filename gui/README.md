@@ -97,7 +97,8 @@ is what BRep modelling finds hard, while BRep keeps exact, fair surfaces. The tw
   walls (of the given thickness, or 1 % of the size), *solid*, *wall*, or *side*: the side behind the
   surface (against its normals), to trim solids with a freeform surface. Every SDF operation also
   accepts a shape directly. *to mesh* turns an SDF into a triangulated shape (surface nets) for the
-  BRep world; the 3D view shows SDF objects this way.
+  BRep world; the 3D view shows SDF objects this way. *to B-rep (faces by origin)* gives an SDF solid
+  a boundary representation with history (see below).
 * **Utilities/make_solid (cap planar ends)** closes a loft with planar faces into a solid.
 
 ## Render view (ray marching, BRep + SDF)
@@ -183,16 +184,41 @@ A mould insert for a plastic cup needs cooling channels at a constant distance c
    distance c from the cavity end (x = 28 + c, computed from the slider) reach the rings; the
    channels are subtracted from the insert.
 
-Sliders: part fillet radius, cooling distance c, channel radius. The self-test checks that the
-rings stay at distance c from the cavity wall when the fillet and c change.
+4. **Back to BRep, with history:** *to B-rep* turns the SDF insert into a B-rep whose faces descend
+   from the faces of the shapes the grids were made from. `is_descendent_of_subshape_in(part)` now
+   selects SDF faces: the moulding surface (tagged as coming from the insert) and the walls of the
+   cooling channels (made from the distance to the cavity, so they descend from the part too).
 
-**A B-rep for SDFs?** SDF solids have no faces or edges, so the naming and history of geoml do not
-reach inside them; this example therefore selects on the BRep side and hands the result to the SDF
-side. *to mesh* gives an SDF a mesh face for display and export. A real boundary representation is
-possible: every surface point of an SDF tree knows which leaf (primitive, converted shape) is active
-there, so the surface splits into faces per leaf, with blend faces where smooth unions mix two
-leaves and edges where the active leaf changes. Such faces could carry the history of their leaves,
-so that predicates select SDF faces too, and could be fitted with B-spline patches.
+![The B-rep of the SDF insert: the moulding surface and the channel walls, selected by history](sdf_brep.png)
+
+Sliders: part fillet radius, cooling distance c, channel radius. The self-test checks that the
+rings stay at distance c from the cavity wall when the fillet and c change, and that the history
+predicates find the moulding surface (as many faces as the BRep cavity) and the channel walls among
+the faces of the SDF B-rep.
+
+## A B-rep for SDF solids
+
+SDF solids have no faces or edges, so the naming and history of geoml would not reach inside them.
+*SDF conversions/to B-rep (faces by origin)* gives them a boundary representation:
+
+* **Faces by origin.** Every node can say where the surface at a point comes from (`Node::evalTag`):
+  the leaf (primitive, lattice, distance grid), which surface of it (the six sides of a box, the
+  side and caps of a cylinder or cone, the face of a converted shape nearest to the point), the
+  inner or outer wall of a shell, the copy of a pattern, and in a smooth boolean the fillet between
+  two of them. The surface nets mesh splits into faces by this origin (cleaned up, small pieces
+  merged).
+* **Topology.** Where faces meet there are edges (polylines, shared by both faces, with their
+  polygons on both triangulations), where edges meet vertices; faces have wires, the faces form a
+  closed shell and a solid. A box gives 6 faces, 12 edges and 8 vertices. Edges are faired: surface
+  nets cut sharp edges into a zigzag, so every edge is smoothed along itself and put back on the
+  surface.
+* **History and names.** The result is a geoml operation: a face of a converted shape descends from
+  the face of that shape it lies on (which has its own history), a fillet face from both sides. Faces
+  are tagged with the object they come from: `sdf: <object>`, fillets `sdf fillet` and
+  `sdf fillet of: <object>`. So history predicates and `has_tag` select SDF faces like BRep faces.
+
+The faces and edges are triangulations and polylines without exact geometry, good for selecting,
+display and export; fitting B-spline patches to the faces would be the next step.
 
 ## Node editor (visual programming)
 

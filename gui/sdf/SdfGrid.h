@@ -18,10 +18,15 @@ struct TriangleMesh
     std::vector<V3> vertices;
     std::vector<std::array<int, 3>> triangles; // counter-clockwise seen from outside
     std::vector<V3> normals;                   // per vertex, optional
+    // optional, for meshes of shapes: the face of every triangle, an index into faces
+    std::vector<int> faceIds;
+    std::vector<TopoDS_Shape> faces;
 
     Box3 bounds() const;
     bool empty() const { return triangles.empty(); }
 };
+
+struct FaceLocator;
 
 /// Distances sampled on a regular grid; trilinear in between, and outside the grid the distance to the grid
 /// box plus the value at the nearest point of the box (a lower bound, good enough for ray marching).
@@ -49,12 +54,18 @@ public:
     double eval(V3 const& p) const;
     size_t memoryBytes() const { return m_values.size() * sizeof(float); }
 
+    /// For grids of shapes: the faces of the shape, and the index of the face nearest to p (-1: unknown).
+    std::vector<TopoDS_Shape> const& sourceFaces() const;
+    int nearestFace(V3 const& p) const;
+    void setFaceLocator(std::shared_ptr<FaceLocator const> locator) { m_faces = std::move(locator); }
+
 private:
     int m_n[3];
     V3 m_origin;
     double m_h;
     Box3 m_solid;
     std::vector<float> m_values;
+    std::shared_ptr<FaceLocator const> m_faces;
 };
 
 /// How the surface of a mesh or shape becomes a solid.

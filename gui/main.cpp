@@ -10,6 +10,7 @@
 #include "controller/Examples.h"
 #include "model/Document.h"
 #include "operations/Operations.h"
+#include "sdf/SdfBrep.h"
 #include "sdf/SdfGrid.h"
 #include "view/MainWindow.h"
 #include "view/NodeEditor.h"
@@ -37,6 +38,8 @@
 #include <map>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopoDS.hxx>
 #include <TopExp_Explorer.hxx>
 #include <QStringList>
@@ -382,6 +385,20 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
         // c = 8: a ring at y = 19 + 8, z = 27; steel between the rings and next to the cavity
         bool ring = eval(0, 27, 27) > 0 && eval(0, 27, 30) < 0 && eval(0, 22, 27) < 0;
         int n1 = faceCount();
+        auto countFaces = [&](std::string const& name) {
+            int n = 0;
+            if (auto const* o = ex.object(byName(name)); o && o->shape) {
+                for (TopExp_Explorer it(o->shape->shape(), TopAbs_FACE); it.More(); it.Next()) ++n;
+            }
+            return n;
+        };
+        int all = countFaces("insert B-rep (SDF faces)"), moulding = countFaces("moulding surface (SDF faces)"),
+            walls = countFaces("cooling channel walls (SDF faces)");
+        check(moulding > 0 && walls > 0 && moulding + walls < all,
+              QString("mould insert B-rep: %1 SDF faces, %2 of the moulding surface and %3 channel walls by history")
+                  .arg(all)
+                  .arg(moulding)
+                  .arg(walls));
         ex.setArguments(fillet, {2.0, 1.0, 9.0});
         int n2 = faceCount();
         bool ring2 = eval(0, 27, 27) > 0 && eval(0, 27, 30) < 0;
@@ -506,6 +523,33 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
         check(side->eval(V3(0.5, 0.5, -0.2)) < 0 && side->eval(V3(0.5, 0.5, 0.2)) > 0 &&
                   approx(side->eval(V3(0.5, 0.5, -0.2)), -0.2, 0.05),
               "sdf: the side behind an open surface");
+
+        // B-rep of SDF solids: faces by origin, shared edges, vertices
+        SdfBrep cube = brepOf(box(V3(), V3(2, 2, 2), 0.0), Box3::around(V3(), V3(1, 1, 1)), 40);
+        check(cube.faces.size() == 6 && cube.edgeCount == 12 && cube.vertexCount == 8 &&
+                  cube.shape.ShapeType() == TopAbs_SOLID,
+              QString("sdf B-rep: a box has 6 faces, %1 edges, %2 vertices, a solid")
+                  .arg(cube.edgeCount)
+                  .arg(cube.vertexCount));
+        {
+            TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+            TopExp::MapShapesAndAncestors(cube.shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+            bool twoFaces = edgeFaces.Extent() == 12;
+            for (int i = 1; i <= edgeFaces.Extent(); ++i) {
+                twoFaces = twoFaces && edgeFaces(i).Extent() == 2;
+            }
+            check(twoFaces, "sdf B-rep: every edge of the box bounds two faces");
+        }
+        NodePtr fused = unite({box(V3(), V3(2, 2, 2), 0.0), sphere(V3(0, 0, 1.2), 0.5)}, 0.3);
+        SdfBrep blobBrep = brepOf(fused, fused->bounds(), 60);
+        int fillets = 0;
+        for (auto const& o : blobBrep.origins) {
+            fillets += o.b.leaf != nullptr;
+        }
+        check(fillets == 1 && blobBrep.faces.size() == 8,
+              QString("sdf B-rep: a smooth union has a fillet face (%1 faces, %2 fillets)")
+                  .arg(blobBrep.faces.size())
+                  .arg(fillets));
 
         // meshing a sphere: area 4 pi r^2, closed, outward
         TriangleMesh m = meshNode(*ball, ball->bounds(), 48);

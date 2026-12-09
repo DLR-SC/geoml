@@ -82,6 +82,14 @@ struct OperationSpec
 };
 
 /// Typed access to the argument values of an operation, resolving object references via the document.
+/// What a distance grid of a shape was made from (sdf::Node::source): the shape with its history and the name
+/// of its object.
+struct SdfSource
+{
+    geoml::Shape shape;
+    std::string name;
+};
+
 /// Every accessor throws std::runtime_error with a readable message if the argument does not fit.
 class Arguments
 {
@@ -127,6 +135,10 @@ public:
     sdf::NodePtr sdf(std::string const& name) const;
     std::vector<sdf::NodePtr> sdfs(std::string const& name) const;
     static constexpr int sdfResolution = 160;
+    /// The name of the object a reference refers to.
+    std::string objectName(ObjectRef const& ref) const;
+    /// The names of the objects whose results are SDF nodes, by node (to name the faces of SDF solids).
+    std::map<sdf::Node const*, std::string> sdfNames() const;
 
 private:
     Value const& value(std::string const& name) const;
