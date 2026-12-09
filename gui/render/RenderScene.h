@@ -58,7 +58,8 @@ struct RenderSettings
     {
         Studio, // materials, soft shadows, reflections
         Clay,   // matte white: reads the shape
-        XRay    // material thickness along the view rays: shows the inside of SDF solids
+        XRay,   // material thickness along the view rays: shows the inside of SDF solids
+        Field   // the signed distance on the section plane, with iso-lines; the solids in clay
     };
     enum class Material
     {
@@ -80,6 +81,11 @@ struct RenderSettings
     double sunAzimuth = 35;   // degrees, around z
     double sunElevation = 50; // degrees above the ground
     double exposure = 1.0;
+
+    // the surfaces of SDF solids are drawn at this distance (offset > 0: outside): equidistant surfaces
+    double offset = 0.0;
+    // the distance between the iso-lines of the distance field mode (0: automatic)
+    double isoStep = 0.0;
     bool ground = true;
     int maxSamples = 256;
 };

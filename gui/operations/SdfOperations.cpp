@@ -258,16 +258,22 @@ void registerSdfOperations(OperationRegistry& r)
     addOperation(r, conv, "from shape (BRep to SDF)",
                  "sdf::NodePtr sdf::gridNode(sdf::gridFromShape(TopoDS_Shape const& shape, int resolution, "
                  "double thickness))",
-                 "Converts a BRep shape into a distance grid. Solids (closed shells) get a signed distance; the sign "
-                 "comes from the generalized winding number, so small gaps between faces do not matter. For open "
-                 "surfaces give a thickness: the result is a wall of that thickness. Every SDF operation also takes "
-                 "shapes directly (with resolution 160); use this to choose the resolution.",
+                 "Converts a BRep shape into a distance grid. Closed shapes (solids) get a signed distance; the "
+                 "sign comes from the generalized winding number, so small gaps between faces do not matter. Open "
+                 "surfaces (faces, open shells) have no inside: they become a wall (mode auto or 2) or the side "
+                 "behind the surface, against its normal (mode 3), to trim solids with a freeform surface. Every "
+                 "SDF operation also takes shapes directly (with resolution 160); use this to choose the resolution "
+                 "and the mode.",
                  {param::ref("shape", "The shape to convert"),
                   param::integer("resolution", 200, "Grid cells along the longest side of the shape", 8, 1024),
-                  param::real("thickness", 0, "0: solid; > 0: a wall of this thickness around the surface", 0, 1e6)},
+                  param::real("thickness", 0, "Wall thickness (0: automatic, 1 % of the size)", 0, 1e6),
+                  param::integer("mode", 0,
+                                 "0 auto (closed: solid, open: wall), 1 solid, 2 wall, 3 side behind the surface", 0,
+                                 3)},
                  [](Arguments const& a) -> OperationResult {
-                     return sdf::gridNode(
-                         sdf::gridFromShape(a.shape("shape").shape(), a.integer("resolution"), a.real("thickness")));
+                     return sdf::gridNode(sdf::gridFromShape(a.shape("shape").shape(), a.integer("resolution"),
+                                                             a.real("thickness"),
+                                                             static_cast<sdf::SurfaceMode>(a.integer("mode"))));
                  },
                  {"shape"});
 

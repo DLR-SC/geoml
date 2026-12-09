@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
+#include <QDoubleSpinBox>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QSlider>
@@ -180,9 +181,11 @@ RenderView::RenderView(QWidget* parent)
     m_canvas = new RenderCanvas(this);
 
     m_mode = new QComboBox(this);
-    m_mode->addItems({tr("Studio"), tr("Clay"), tr("X-ray")});
+    m_mode->addItems({tr("Studio"), tr("Clay"), tr("X-ray"), tr("Distance field")});
     m_mode->setToolTip(tr("Studio: materials, soft shadows and reflections. Clay: matte, to read the shape. "
-                          "X-ray: material along the view rays, shows the inside of SDF solids."));
+                          "X-ray: material along the view rays, shows the inside of SDF solids. Distance field: "
+                          "the signed distance on the section plane (warm inside, cool outside) with iso-lines; "
+                          "the surface is the black line."));
     m_material = new QComboBox(this);
     m_material->addItems({tr("Polished metal"), tr("Brushed metal"), tr("Ceramic"), tr("Plastic")});
 
@@ -203,6 +206,20 @@ RenderView::RenderView(QWidget* parent)
     m_light->setToolTip(tr("Direction of the key light, relative to the view"));
     m_ground = new QCheckBox(tr("Ground"), this);
     m_ground->setChecked(true);
+
+    m_offset = new QDoubleSpinBox(this);
+    m_offset->setRange(-1e6, 1e6);
+    m_offset->setDecimals(3);
+    m_offset->setSingleStep(0.05);
+    m_offset->setToolTip(tr("Show the equidistant surface of the SDF solids at this distance (> 0 outside, "
+                            "< 0 inside); in the distance field mode it is the white line"));
+    m_isoStep = new QDoubleSpinBox(this);
+    m_isoStep->setRange(0, 1e6);
+    m_isoStep->setDecimals(3);
+    m_isoStep->setSingleStep(0.05);
+    m_isoStep->setSpecialValueText(tr("auto"));
+    m_isoStep->setToolTip(tr("Distance between the iso-lines of the distance field (auto: about 25 across the "
+                             "scene); every fifth line is stronger"));
 
     auto fit = new QToolButton(this);
     fit->setText(tr("Fit"));
@@ -229,6 +246,12 @@ RenderView::RenderView(QWidget* parent)
     bar->addWidget(m_light);
     bar->addWidget(m_ground);
     bar->addSpacing(12);
+    bar->addWidget(new QLabel(tr("Offset"), this));
+    bar->addWidget(m_offset);
+    m_isoLabel = new QLabel(tr("Lines"), this);
+    bar->addWidget(m_isoLabel);
+    bar->addWidget(m_isoStep);
+    bar->addSpacing(12);
     bar->addWidget(fit);
     bar->addWidget(match);
     bar->addWidget(save);
@@ -249,6 +272,9 @@ RenderView::RenderView(QWidget* parent)
     }
     for (QSlider* s : {m_cutPosition, m_light}) {
         connect(s, &QSlider::valueChanged, this, &RenderView::applySettings);
+    }
+    for (QDoubleSpinBox* s : {m_offset, m_isoStep}) {
+        connect(s, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &RenderView::applySettings);
     }
     connect(fit, &QToolButton::clicked, m_canvas, &RenderCanvas::fitAll);
     connect(match, &QToolButton::clicked, this, &RenderView::matchModelViewRequested);
@@ -276,6 +302,8 @@ void RenderView::setSettings(RenderSettings const& s)
     m_cutFlip->setChecked(s.cutFlip);
     m_light->setValue(int(std::lround(s.sunAzimuth)));
     m_ground->setChecked(s.ground);
+    m_offset->setValue(s.offset);
+    m_isoStep->setValue(s.isoStep);
     m_updating = false;
     m_canvas->setSettings(s);
 }
@@ -294,10 +322,15 @@ void RenderView::applySettings()
     s.cutFlip = m_cutFlip->isChecked();
     s.sunAzimuth = m_light->value();
     s.ground = m_ground->isChecked();
+    s.offset = m_offset->value();
+    s.isoStep = m_isoStep->value();
+    bool field = s.mode == RenderSettings::Mode::Field;
     m_material->setEnabled(s.mode == RenderSettings::Mode::Studio);
-    m_cutAxis->setEnabled(s.cut);
-    m_cutPosition->setEnabled(s.cut);
-    m_cutFlip->setEnabled(s.cut);
+    m_cutAxis->setEnabled(s.cut || field);
+    m_cutPosition->setEnabled(s.cut || field);
+    m_cutFlip->setEnabled(s.cut || field);
+    m_isoLabel->setVisible(field);
+    m_isoStep->setVisible(field);
     m_canvas->setSettings(s);
 }
 

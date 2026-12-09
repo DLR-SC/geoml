@@ -77,6 +77,11 @@ public:
     sdf::Box3 sceneBounds() const { return m_bounds; }
 
 private:
+    /// Is the section plane in use (a section, or the distance field mode)?
+    bool sectionOn() const;
+    /// The distance between iso-lines in the distance field mode.
+    double isoStep(double radius) const;
+
     struct GpuMesh
     {
         std::shared_ptr<sdf::TriangleMesh const> mesh;

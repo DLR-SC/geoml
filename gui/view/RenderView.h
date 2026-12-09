@@ -9,6 +9,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QSlider;
 
@@ -92,6 +93,9 @@ private:
     QCheckBox* m_cutFlip;
     QSlider* m_light;
     QCheckBox* m_ground;
+    QDoubleSpinBox* m_offset;
+    QDoubleSpinBox* m_isoStep;
+    QLabel* m_isoLabel = nullptr;
     QLabel* m_status;
     bool m_updating = false;
 };

@@ -39,7 +39,7 @@ Command line options: `--example N` loads example N (default 0), `--empty` start
 empty document, `--control-nets` shows control nets, `--view-dir x,y,z` looks from a direction, `--hide-docks` shows only the 3D view, `--screenshot FILE` saves the window and
 quits, `--self-test REPORT` evaluates all operations and examples without a window.
 For the render view: `--render` shows it, `--samples N` is how many samples a screenshot waits for
-(default 64), `--render-options mode=studio|clay|xray,cut=x|y|z|off[:position[:flip]],material=0..3,sun=azimuth:elevation`
+(default 64), `--render-options mode=studio|clay|xray|field,cut=x|y|z|off[:position[:flip]],material=0..3,sun=azimuth:elevation,offset=d,lines=step`
 and `--render-dir x,y,z` set it up. For checking examples: `--model-view` stays in the 3D view,
 `--show "name;name"` shows only these objects, `--print-errors` lists failed objects. The environment
 variable `GEOML_GUI_SHADER_DUMP=FILE` writes the generated ray marching shader.
@@ -92,9 +92,12 @@ is what BRep modelling finds hard, while BRep keeps exact, fair surfaces. The tw
   array, twist.
 * **SDF conversions:** *from shape* turns any BRep shape into a distance grid: it is triangulated,
   the unsigned distance comes from a BVH, the sign from the generalized winding number, so slightly
-  open or self-touching shells work too (a thickness > 0 turns faces into walls). Every SDF
-  operation also accepts a shape directly. *to mesh* turns an SDF into a triangulated shape (surface
-  nets) for the BRep world; the 3D view shows SDF objects this way.
+  open or self-touching shells work too. Open surfaces (faces, open shells such as a blend surface)
+  have no inside; the *mode* says what they become: *auto* makes closed shapes solids and open ones
+  walls (of the given thickness, or 1 % of the size), *solid*, *wall*, or *side*: the side behind the
+  surface (against its normals), to trim solids with a freeform surface. Every SDF operation also
+  accepts a shape directly. *to mesh* turns an SDF into a triangulated shape (surface nets) for the
+  BRep world; the 3D view shows SDF objects this way.
 * **Utilities/make_solid (cap planar ends)** closes a loft with planar faces into a solid.
 
 ## Render view (ray marching, BRep + SDF)
@@ -104,8 +107,17 @@ The *Render* tab draws the visible objects with a physically based ray marcher o
 recompile), BRep shapes are rasterized and shadowed through a coarse distance grid. Progressive
 path tracing gives soft sun shadows, sky light with occlusion and glossy reflections in a studio
 with soft boxes; while the camera moves a fast preview is shown. Modes: *Studio* (materials: polished
-or brushed metal, ceramic, plastic), *Clay* and *X-ray* (material thickness, shows the inside).
-*Section* cuts the scene along x, y or z, with capped solids. Left mouse orbits, right or middle
+or brushed metal, ceramic, plastic), *Clay*, *X-ray* (material thickness, shows the inside) and
+*Distance field*. *Section* cuts the scene along x, y or z, with capped solids.
+
+**Seeing the distance field.** *Distance field* colors the section plane by the signed distance to
+the visible solids (warm inside, cool outside) with iso-lines (*Lines*: their spacing, every fifth
+line stronger, auto: about 25 across the scene); the surface is the black line. *Offset* draws the
+solids at a distance d instead of 0, in every mode: the equidistant surfaces (d > 0 outside, d < 0
+inside); in the distance field mode the offset surface is the white line. Far from a converted BRep
+shape (outside its grid) the field is a smooth estimate.
+
+![The distance field of the mould insert with conformal cooling, at the height of a cooling ring](distance_field.png) Left mouse orbits, right or middle
 mouse pans, the wheel zooms, a double click fits; *Match 3D view* takes the camera of the 3D view,
 *Save image...* (or File > Save view as image...) saves the render.
 
@@ -134,6 +146,53 @@ A high-pressure turbine blade (in mm), modelled with both kernels:
 
 Sliders: wall thickness, pin fin radius, film hole radius and the platform fillet; the distance
 grids are cached, so the blade updates at once and the renderer only uploads new numbers.
+
+## Lightweight bracket example (BRep and SDF mixed)
+
+![The lightweight bracket, cut open: freeform top, skin and gyroid infill](mixed_bracket.png)
+
+Each kernel does what it is good at:
+
+* **BRep (geoml):** the block, a freeform top surface (a loft through three B-spline sections; the
+  middle one is raised by the *crest height* slider), the bolt bosses and holes (cylinders) and a
+  slot (a box).
+* **BRep to SDF:** the block becomes a solid; the open top surface becomes *the side below it*
+  (mode 3), so an intersection trims the block with the freeform surface, with a rounded edge.
+* **SDF:** a skin of constant thickness with a gyroid infill, the bosses joined to the lattice with
+  a fillet, the bolt holes and the slot subtracted. The BRep cylinders and the box go into the SDF
+  operations directly.
+
+Sliders: wall thickness, gyroid cell size, crest height of the top surface, boss fillet.
+
+## Mould insert example (parametric BRep + SDF with history predicates)
+
+![The mould insert cut through the cooling rings](mould_insert.png)
+
+A mould insert for a plastic cup needs cooling channels at a constant distance c from the cavity
+(*conformal cooling*, made possible by additive manufacturing):
+
+1. **BRep:** the part is a box with all edges rounded (*make_fillet*; the edges chosen by the
+   predicate *is_edge*); the insert is a steel block minus the part.
+2. **History predicate:** the cavity faces are the faces of the insert that descend from the part
+   (`is_face && is_descendent_of_subshape_in(part)`), not the faces of the block. The selection is
+   by origin, not by index or position: it holds when the fillet radius or the size of the part
+   changes and the boolean numbers the faces differently.
+3. **SDF:** the cavity faces, an open surface, become a wall of thickness 2c: its distance is
+   |distance to the cavity| − c, zero where the channels run. A centered shell of thickness 2r is
+   the band at distance c; horizontal slabs cut it into rings; two feeds drilled from the bottom at
+   distance c from the cavity end (x = 28 + c, computed from the slider) reach the rings; the
+   channels are subtracted from the insert.
+
+Sliders: part fillet radius, cooling distance c, channel radius. The self-test checks that the
+rings stay at distance c from the cavity wall when the fillet and c change.
+
+**A B-rep for SDFs?** SDF solids have no faces or edges, so the naming and history of geoml do not
+reach inside them; this example therefore selects on the BRep side and hands the result to the SDF
+side. *to mesh* gives an SDF a mesh face for display and export. A real boundary representation is
+possible: every surface point of an SDF tree knows which leaf (primitive, converted shape) is active
+there, so the surface splits into faces per leaf, with blend faces where smooth unions mix two
+leaves and edges where the active leaf changes. Such faces could carry the history of their leaves,
+so that predicates select SDF faces too, and could be fitted with B-spline patches.
 
 ## Node editor (visual programming)
 

@@ -7,7 +7,11 @@
 #include <Bnd_Box.hxx>
 #include <Poly_Triangulation.hxx>
 #include <StdPrs_ToolTriangulatedShape.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_ListOfShape.hxx>
+#include <TopoDS_Edge.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
 
@@ -289,6 +293,14 @@ private:
 
 GridPtr gridFromMesh(TriangleMesh const& mesh, int resolution, double thickness)
 {
+    return gridFromMesh(mesh, resolution, thickness, thickness > 0 ? SurfaceMode::Wall : SurfaceMode::Solid);
+}
+
+GridPtr gridFromMesh(TriangleMesh const& mesh, int resolution, double thickness, SurfaceMode mode)
+{
+    if (mode == SurfaceMode::Auto) {
+        mode = thickness > 0 ? SurfaceMode::Wall : SurfaceMode::Solid;
+    }
     if (mesh.empty()) {
         throw std::runtime_error("there are no triangles to convert (the shape has no faces)");
     }
@@ -301,10 +313,19 @@ GridPtr gridFromMesh(TriangleMesh const& mesh, int resolution, double thickness)
     }
     resolution = std::clamp(resolution, 8, 1024);
     double h = longest / resolution;
+    if (mode == SurfaceMode::Wall && !(thickness > 0)) {
+        thickness = std::max(0.01 * longest, 2.5 * h);
+    }
+    if (mode != SurfaceMode::Wall) {
+        thickness = 0;
+    }
+    // the side of a surface reaches beyond it: a larger box
+    // outside its box a grid only bounds the distance from below: a margin keeps it accurate near the shape
+    double extra = mode == SurfaceMode::Side ? 0.35 * longest : 0.08 * longest;
     int n[3];
     V3 origin;
     for (;;) {
-        double margin = 3 * h + thickness;
+        double margin = 3 * h + thickness + extra;
         origin = b.lo - V3(margin, margin, margin);
         for (int a = 0; a < 3; ++a) {
             n[a] = static_cast<int>(std::ceil((ext[a] + 2 * margin) / h)) + 1;
@@ -316,7 +337,7 @@ GridPtr gridFromMesh(TriangleMesh const& mesh, int resolution, double thickness)
     }
 
     auto grid = std::make_shared<Grid>(n[0], n[1], n[2], origin, h);
-    grid->setSolidBounds(thickness > 0 ? b.grown(0.5 * thickness) : b);
+    grid->setSolidBounds(mode == SurfaceMode::Side ? grid->box() : thickness > 0 ? b.grown(0.5 * thickness) : b);
 
     std::vector<Tri> tris;
     tris.reserve(mesh.triangles.size());
@@ -349,10 +370,25 @@ GridPtr gridFromMesh(TriangleMesh const& mesh, int resolution, double thickness)
         }
     });
 
-    if (thickness > 0) {
+    if (mode == SurfaceMode::Wall) {
         for (float& v : values) {
             v -= static_cast<float>(0.5 * thickness);
         }
+        return grid;
+    }
+    if (mode == SurfaceMode::Side) {
+        // an open surface: the winding number jumps by one across it, from about -1/2 in front to +1/2
+        // behind; regions do not separate, so every point gets its own winding number
+        parallelFor(static_cast<int>(values.size() / 64 + 1), [&](int begin, int end) {
+            for (int block = begin; block < end; ++block) {
+                size_t i0 = size_t(block) * 64, i1 = std::min(values.size(), i0 + 64);
+                for (size_t idx = i0; idx < i1; ++idx) {
+                    if (bvh.winding(point(idx)) > 0) {
+                        values[idx] = -values[idx];
+                    }
+                }
+            }
+        });
         return grid;
     }
 
@@ -473,13 +509,38 @@ TriangleMesh triangulate(TopoDS_Shape const& shape, double deflection, bool norm
     return mesh;
 }
 
-GridPtr gridFromShape(TopoDS_Shape const& shape, int resolution, double thickness)
+bool isClosedShape(TopoDS_Shape const& shape)
 {
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    if (edgeFaces.IsEmpty()) {
+        // faces without edges are meshes (e.g. from "to mesh"): taken as closed, the winding number decides
+        return TopExp_Explorer(shape, TopAbs_FACE).More();
+    }
+    for (int i = 1; i <= edgeFaces.Extent(); ++i) {
+        TopoDS_Edge edge = TopoDS::Edge(edgeFaces.FindKey(i));
+        TopTools_ListOfShape const& faces = edgeFaces(i);
+        if (BRep_Tool::Degenerated(edge)) {
+            continue;
+        }
+        if (faces.Extent() == 1 && !BRep_Tool::IsClosed(edge, TopoDS::Face(faces.First()))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+GridPtr gridFromShape(TopoDS_Shape const& shape, int resolution, double thickness, SurfaceMode mode)
+{
+    if (mode == SurfaceMode::Auto) {
+        mode = thickness > 0 || !isClosedShape(shape) ? SurfaceMode::Wall : SurfaceMode::Solid;
+    }
     struct Entry
     {
         TopoDS_Shape shape;
         int resolution;
         double thickness;
+        SurfaceMode mode;
         GridPtr grid;
     };
     static std::vector<Entry> cache;
@@ -487,7 +548,8 @@ GridPtr gridFromShape(TopoDS_Shape const& shape, int resolution, double thicknes
     {
         std::lock_guard<std::mutex> lock(mutex);
         for (size_t i = 0; i < cache.size(); ++i) {
-            if (cache[i].shape.IsEqual(shape) && cache[i].resolution == resolution && cache[i].thickness == thickness) {
+            if (cache[i].shape.IsEqual(shape) && cache[i].resolution == resolution && cache[i].thickness == thickness &&
+                cache[i].mode == mode) {
                 Entry hit = cache[i];
                 cache.erase(cache.begin() + i);
                 cache.insert(cache.begin(), hit);
@@ -504,9 +566,9 @@ GridPtr gridFromShape(TopoDS_Shape const& shape, int resolution, double thicknes
     bnd.Get(x0, y0, z0, x1, y1, z1);
     double longest = std::max(x1 - x0, std::max(y1 - y0, z1 - z0));
     double deflection = std::max(0.2 * longest / std::max(resolution, 8), 1e-7);
-    GridPtr grid = gridFromMesh(triangulate(shape, deflection), resolution, thickness);
+    GridPtr grid = gridFromMesh(triangulate(shape, deflection), resolution, thickness, mode);
     std::lock_guard<std::mutex> lock(mutex);
-    cache.insert(cache.begin(), Entry{shape, resolution, thickness, grid});
+    cache.insert(cache.begin(), Entry{shape, resolution, thickness, mode, grid});
     if (cache.size() > 24) {
         cache.pop_back();
     }

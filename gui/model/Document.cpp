@@ -87,6 +87,10 @@ int Document::addObject(std::string const& operationId, std::vector<Value> const
     object->id = m_nextId++;
     object->operationId = operationId;
     object->arguments = arguments;
+    // arguments left out (trailing) get their default values
+    for (size_t i = object->arguments.size(); i < spec->params.size(); ++i) {
+        object->arguments.push_back(spec->params[i].defaultValue);
+    }
     object->name = name.empty() ? spec->name + " " + std::to_string(object->id) : name;
     object->color = palette[m_colorIndex++ % (sizeof(palette) / sizeof(palette[0]))];
 

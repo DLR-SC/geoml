@@ -57,18 +57,34 @@ private:
     std::vector<float> m_values;
 };
 
+/// How the surface of a mesh or shape becomes a solid.
+enum class SurfaceMode
+{
+    Auto,  // shapes: closed shapes are solids, open ones (faces, open shells) walls; meshes: Solid
+    Solid, // the solid the surface bounds; the sign comes from the generalized winding number, so small gaps
+           // (e.g. between separately meshed faces) do not matter
+    Wall,  // a wall of the given thickness centered on the surface (0: a thin wall, 1 % of the size)
+    Side   // the side behind the surface (against the face normals), within a box around the surface: for
+           // trimming solids with an open, freeform surface
+};
+
 /// The distance grid of a triangle mesh, with `resolution` cells along its longest side.
 /// thickness == 0: the signed distance of the solid the mesh bounds. The sign comes from the generalized
 /// winding number, so the mesh may have small gaps (e.g. between separately meshed faces).
 /// thickness > 0: a wall of that thickness centered on the surface (for open surfaces).
 GridPtr gridFromMesh(TriangleMesh const& mesh, int resolution, double thickness = 0);
+GridPtr gridFromMesh(TriangleMesh const& mesh, int resolution, double thickness, SurfaceMode mode);
+
+/// Is a shape closed: does every edge of its faces bound two faces (seams and degenerated edges aside)?
+bool isClosedShape(TopoDS_Shape const& shape);
 
 /// The triangles of the faces of a shape, meshed with the given deflection if needed. Faces keep their
 /// orientation, so the triangles of a solid face outward. With normals = true, also the vertex normals.
 TriangleMesh triangulate(TopoDS_Shape const& shape, double deflection, bool normals = false);
 
 /// gridFromMesh(triangulate(shape)) with a cache: converting the same shape with the same settings again is free.
-GridPtr gridFromShape(TopoDS_Shape const& shape, int resolution, double thickness = 0);
+GridPtr gridFromShape(TopoDS_Shape const& shape, int resolution, double thickness = 0,
+                      SurfaceMode mode = SurfaceMode::Auto);
 
 /// A triangle mesh of the surface of an SDF solid inside a box (surface nets), with vertex normals.
 TriangleMesh meshNode(Node const& node, Box3 const& box, int resolution);

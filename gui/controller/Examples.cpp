@@ -1069,6 +1069,174 @@ int cooledTurbineBlade(Document& doc)
     return wall;
 }
 
+// ---- BRep and SDF mixed: a lightweight bracket
+//
+// BRep does what it is good at: exact primitives, the freeform surface (a geoml loft) and the bolt cylinders.
+// SDF does what is hard in BRep: trimming with the freeform surface with a rounded edge, a constant wall with a
+// gyroid infill, fillets between everything (smooth unions) and robust booleans. Every SDF operation takes BRep
+// shapes directly; "from shape" chooses how a shape becomes a distance field.
+int mixedBracket(Document& doc)
+{
+    Color steel{0.62, 0.66, 0.72};
+    gp_Pnt O(0, 0, 0);
+    auto sdf = [&](std::string const& op, std::vector<Value> args, std::string const& name) {
+        int id = doc.addObject("SDF " + op, std::move(args), name);
+        doc.setVisible(id, false);
+        return id;
+    };
+    auto hide = [&](int id) {
+        doc.setVisible(id, false);
+        return id;
+    };
+
+    int wall = doc.addObject("Params/Number slider", {2.0, 0.8, 5.0}, "wall thickness");
+    int cell = doc.addObject("Params/Number slider", {9.0, 5.0, 16.0}, "gyroid cell size");
+    int crest = doc.addObject("Params/Number slider", {12.0, 0.0, 20.0}, "top surface crest height");
+    int fillet = doc.addObject("Params/Number slider", {4.0, 0.0, 8.0}, "boss fillet");
+
+    // ---- BRep: the block
+    int box = hide(doc.addObject("Primitives/create_box", {90.0, 56.0, 40.0}, "block box"));
+    int block = hide(doc.addObject("Transformations/translate (shape)", {R(box), gp_Vec(-45, -28, 0), 1.0}, "block (BRep)"));
+
+    // ---- BRep: a freeform top surface, a geoml loft through three section curves; the middle one is raised by
+    // the crest slider (a translated copy), so the surface is a parametric saddle
+    auto sectionCurve = [&](double y, double z0, std::string const& name) {
+        PointList points;
+        for (int i = 0; i <= 8; ++i) {
+            double x = -55 + 110.0 * i / 8;
+            points.push_back(gp_Pnt(x, y, z0 + 6.0 * std::cos(M_PI * x / 55.0)));
+        }
+        return hide(doc.addObject("Curves/interpolate_points_to_b_spline_curve", {points, 3, false, RealList{}}, name));
+    };
+    int s0 = sectionCurve(-40, 22, "top section front");
+    int s1base = sectionCurve(0, 18, "top section middle (base)");
+    int s1 = hide(doc.addObject("Transformations/translate (shape)", {R(s1base), gp_Vec(0, 0, 1), R(crest)},
+                                "top section middle"));
+    int s2 = sectionCurve(40, 22, "top section back");
+    int top = doc.addObject("Surfaces/interpolate_curves", {RefList{R(s0), R(s1), R(s2)}, 2, false}, "top surface (BRep)");
+    doc.setColor(top, Color{0.30, 0.55, 0.85});
+
+    // ---- BRep to SDF: the block is a solid; the open top surface trims: the side below it (mode 3)
+    int blockSdf = sdf("conversions/from shape (BRep to SDF)", {R(block), 64, 0.0, 1}, "block (SDF)");
+    int below = sdf("conversions/from shape (BRep to SDF)", {R(top), 160, 0.0, 3}, "below the top surface (SDF)");
+    doc.setVisible(top, true);
+    int body = sdf("operations/intersection", {RefList{R(blockSdf), R(below)}, 3.0}, "body (trimmed, rounded edge)");
+
+    // ---- SDF: a constant wall with a gyroid infill
+    int skin = sdf("operations/shell", {R(body), R(wall), -1}, "skin");
+    int gyroid = sdf("primitives/gyroid lattice", {R(cell), 0.9, true, O}, "gyroid");
+    int core = sdf("operations/offset", {R(body), -1.0}, "inside the skin");
+    int infill = sdf("operations/intersection", {RefList{R(gyroid), R(core)}, 0.0}, "infill");
+    int light = sdf("operations/union", {RefList{R(skin), R(infill)}, 0.8}, "skin + infill");
+
+    // ---- BRep bosses and bolt holes, used by SDF operations directly (each a BRep cylinder): solid material
+    // inside the infill around the bolts, filleted into the lattice
+    int bossCylinder = hide(doc.addObject("Primitives/create_cylinder", {9.0, 16.0}, "boss cylinder"));
+    int boss = hide(doc.addObject("Transformations/translate (shape)", {R(bossCylinder), gp_Vec(-32, -18, 0), 1.0},
+                                  "boss (BRep)"));
+    int bosses = sdf("transformations & patterns/mirror copy", {R(boss), O, gp_Vec(1, 0, 0)}, "bosses left/right");
+    bosses = sdf("transformations & patterns/mirror copy", {R(bosses), O, gp_Vec(0, 1, 0)}, "bosses");
+    int withBosses = sdf("operations/union", {RefList{R(light), R(bosses)}, R(fillet)}, "with bosses (filleted)");
+    int boltCylinder = hide(doc.addObject("Primitives/create_cylinder", {4.2, 80.0}, "bolt cylinder"));
+    int bolt = hide(doc.addObject("Transformations/translate (shape)", {R(boltCylinder), gp_Vec(-32, -18, -10), 1.0},
+                                  "bolt hole (BRep)"));
+    int bolts = sdf("transformations & patterns/mirror copy", {R(bolt), O, gp_Vec(1, 0, 0)}, "bolt holes left/right");
+    bolts = sdf("transformations & patterns/mirror copy", {R(bolts), O, gp_Vec(0, 1, 0)}, "bolt holes");
+    // a slot milled across the bottom: a BRep box
+    int slotBox = hide(doc.addObject("Primitives/create_box", {100.0, 14.0, 9.0}, "slot box"));
+    int slot = hide(doc.addObject("Transformations/translate (shape)", {R(slotBox), gp_Vec(-50, -7, -1), 1.0},
+                                  "bottom slot (BRep)"));
+    int bracket = doc.addObject("SDF operations/difference", {R(withBosses), RefList{R(bolts), R(slot)}, 0.6},
+                                "lightweight bracket");
+    doc.setColor(bracket, steel);
+    doc.setVisible(top, false);
+    return crest;
+}
+
+// ---- parametric BRep + SDF with history predicates: a mould insert with conformal cooling
+//
+// The plastic part (a rounded cup, BRep) is subtracted from a steel block. Conformal cooling channels must run
+// at a constant distance c from the cavity, and only from the cavity: the faces of the insert that descend from
+// the part, not the faces of the block. A history predicate selects them by their origin, not by index or
+// position, so the selection holds when the part changes (its fillet, its size) and the boolean numbers the
+// faces differently. The SDF of these faces gives the distance to the cavity; the channels are the band where it
+// is c, cut into rings by slabs.
+int mouldInsert(Document& doc)
+{
+    Color steel{0.70, 0.71, 0.74};
+    gp_Pnt O(0, 0, 0);
+    auto sdf = [&](std::string const& op, std::vector<Value> args, std::string const& name) {
+        int id = doc.addObject("SDF " + op, std::move(args), name);
+        doc.setVisible(id, false);
+        return id;
+    };
+    auto hide = [&](int id) {
+        doc.setVisible(id, false);
+        return id;
+    };
+
+    int fillet = doc.addObject("Params/Number slider", {6.0, 1.0, 9.0}, "part fillet radius");
+    int distance = doc.addObject("Params/Number slider", {8.0, 5.0, 12.0}, "cooling distance c");
+    int radius = doc.addObject("Params/Number slider", {2.2, 1.2, 3.0}, "channel radius");
+
+    // ---- BRep: the part, a box with all edges rounded (the edges chosen by a predicate, not by index)
+    int partBox = hide(doc.addObject("Primitives/create_box", {56.0, 38.0, 34.0}, "part box"));
+    int isEdge = doc.addObject("Predicates/is_edge", {}, "is_edge");
+    int edges = hide(doc.addObject("Shape (naming & choosing)/select_subshapes", {R(partBox), R(isEdge), unlimited},
+                                   "all edges of the part box"));
+    int rounded = hide(doc.addObject("Utilities/make_fillet", {R(partBox), R(edges), R(fillet)}, "rounded part"));
+    // the part sticks out of the block by 12: the cavity is 22 deep, its opening rim is straight
+    int part = doc.addObject("Transformations/translate (shape)", {R(rounded), gp_Vec(-28, -19, 23), 1.0}, "part (BRep)");
+    doc.setColor(part, Color{0.90, 0.45, 0.15});
+    doc.setVisible(part, false);
+
+    // ---- BRep: the insert, the block minus the part
+    int blockBox = hide(doc.addObject("Primitives/create_box", {96.0, 78.0, 45.0}, "block box"));
+    int block = hide(doc.addObject("Transformations/translate (shape)", {R(blockBox), gp_Vec(-48, -39, 0), 1.0}, "block"));
+    int insert = doc.addObject("Boolean operations/boolean_subtract", {R(block), R(part)}, "insert (BRep)");
+    doc.setColor(insert, steel);
+
+    // ---- history predicate: the cavity faces are the faces of the insert that descend from the part
+    int isFace = doc.addObject("Predicates/is_face", {}, "is_face");
+    int fromPart = doc.addObject("Predicates/is_descendent_of_subshape_in", {R(part), unlimited},
+                                 "is_descendent_of_subshape_in part");
+    int cavityFace = andOf(doc, isFace, fromPart, "cavity face?");
+    int cavity = doc.addObject("Shape (naming & choosing)/select_subshapes", {R(insert), R(cavityFace), unlimited},
+                               "cavity faces");
+    doc.setColor(cavity, Color{0.85, 0.20, 0.20});
+    doc.addObject("Shape (naming & choosing)/size", {R(cavity)}, "number of cavity faces");
+
+    // ---- SDF: the distance to the cavity faces. An open surface as a wall of thickness 2c is |distance| - c:
+    // zero at distance c, where the channels run
+    int twoC = hide(doc.addObject("Math/a * b", {R(distance), 2.0}, "2 c"));
+    int atC = sdf("conversions/from shape (BRep to SDF)", {R(cavity), 160, R(twoC), 2}, "distance to the cavity - c");
+    doc.setVisible(cavity, true);
+    int twoR = hide(doc.addObject("Math/a * b", {R(radius), 2.0}, "2 r"));
+    int band = sdf("operations/shell", {R(atC), R(twoR), 0}, "band at distance c");
+
+    // rings: the band cut by horizontal slabs along the cavity walls
+    int slab = sdf("primitives/box", {gp_Pnt(0, 0, 27.0), gp_Vec(200, 200, 0.01), 0.0}, "slab");
+    int thick = sdf("operations/offset", {R(slab), R(radius)}, "slab (2 r thick)");
+    int slabs = sdf("transformations & patterns/linear array", {R(thick), 3, gp_Vec(0, 0, 6.0)}, "slabs");
+    int insertSdf = sdf("conversions/from shape (BRep to SDF)", {R(insert), 160, 0.0, 1}, "insert (SDF)");
+    int rings = sdf("operations/intersection", {RefList{R(band), R(slabs)}, 1.2}, "cooling rings");
+
+    // feeds: two drillings from the bottom into the rings, at the end of the cavity, at distance c
+    int feedX = hide(doc.addObject("Math/a + b", {R(distance), 28.0}, "feed x (cavity half length + c)"));
+    int feedA = hide(doc.addObject("Params/Point XYZ", {R(feedX), 0.0, -1.0}, "feed bottom"));
+    int feedB = hide(doc.addObject("Params/Point XYZ", {R(feedX), 0.0, 39.0}, "feed top"));
+    int feed = sdf("primitives/cylinder", {R(feedA), R(feedB), R(radius)}, "feed");
+    int feeds = sdf("transformations & patterns/mirror copy", {R(feed), O, gp_Vec(1, 0, 0)}, "feeds");
+    int channels = sdf("operations/union", {RefList{R(rings), R(feeds)}, 1.0}, "cooling channels");
+
+    int cooled = doc.addObject("SDF operations/difference", {R(insertSdf), RefList{R(channels)}, 0.4},
+                               "insert with conformal cooling");
+    doc.setColor(cooled, steel);
+    doc.setVisible(insert, false);
+    doc.setVisible(cavity, true);
+    return fillet;
+}
+
 } // namespace
 
 QStringList exampleNames()
@@ -1085,6 +1253,8 @@ QStringList exampleNames()
         QObject::tr("Node graph: parametric tree"),
         QObject::tr("Airliner (fair lofted surfaces)"),
         QObject::tr("Cooled turbine blade (BRep + SDF, rendered)"),
+        QObject::tr("Lightweight bracket (BRep and SDF mixed)"),
+        QObject::tr("Mould insert with conformal cooling (BRep + SDF, history predicates)"),
     };
 }
 
@@ -1105,6 +1275,12 @@ std::optional<gp_Dir> exampleViewDirection(int index)
     if (index == 8) {
         return gp_Dir(1.0, -1.0, 0.35); // the tree from the side
     }
+    if (index == 11) {
+        return gp_Dir(-0.6, -1.0, 0.8); // the bracket from the front left, from above
+    }
+    if (index == 12) {
+        return gp_Dir(1.0, -0.7, 0.8); // into the cavity and onto the section through the rings
+    }
     return std::nullopt;
 }
 
@@ -1117,6 +1293,16 @@ std::optional<RenderSettings> exampleRenderSettings(int index)
         settings.cut = true;
         settings.cutAxis = 1;
         settings.cutPosition = 0.52;
+        settings.cutFlip = true;
+        return settings;
+    }
+    if (index == 11 || index == 12) {
+        // a section through the middle shows the gyroid infill, or the cavity and the cooling rings
+        RenderSettings settings;
+        settings.material = index == 11 ? RenderSettings::Material::Ceramic : RenderSettings::Material::BrushedMetal;
+        settings.cut = true;
+        settings.cutAxis = index == 11 ? 1 : 0;
+        settings.cutPosition = 0.5;
         settings.cutFlip = true;
         return settings;
     }
@@ -1138,6 +1324,8 @@ int buildExample(Document& document, int index)
     case 8: return parametricTree(document);
     case 9: return airliner(document);
     case 10: return cooledTurbineBlade(document);
+    case 11: return mixedBracket(document);
+    case 12: return mouldInsert(document);
     default: return -1;
     }
 }

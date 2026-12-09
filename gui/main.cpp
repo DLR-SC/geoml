@@ -86,6 +86,29 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
         using gui::RefList;
         gui::Document fx(registry);
         int blendSurface = gui::buildExample(fx, 0); // lower patch, upper patch, blend
+        {
+            // the open blend surface converted to an SDF: a thin wall on the surface, positive elsewhere (the
+            // winding number of an open surface is no sign: it gave noisy shards)
+            TopoDS_Shape s = fx.object(blendSurface)->shape->shape();
+            sdf::GridPtr g = sdf::gridFromShape(s, 200);
+            sdf::Box3 b = g->box();
+            int negative = 0, total = 0;
+            for (int i = 0; i < 16; ++i)
+                for (int j = 0; j < 16; ++j)
+                    for (int k = 0; k < 16; ++k, ++total) {
+                        sdf::V3 p = b.lo + sdf::V3((i + 0.5) / 16 * (b.hi.x - b.lo.x), (j + 0.5) / 16 * (b.hi.y - b.lo.y),
+                                                   (k + 0.5) / 16 * (b.hi.z - b.lo.z));
+                        negative += g->eval(p) < 0;
+                    }
+            TopoDS_Face face = TopoDS::Face(TopExp_Explorer(s, TopAbs_FACE).Current());
+            double u0, u1, v0, v1;
+            BRep_Tool::Surface(face)->Bounds(u0, u1, v0, v1);
+            gp_Pnt on = BRep_Tool::Surface(face)->Value(0.5 * (u0 + u1), 0.5 * (v0 + v1));
+            check(!sdf::isClosedShape(s) && g->eval(sdf::V3(on.X(), on.Y(), on.Z())) < 0 && negative < total / 20,
+                  QString("sdf: the open blend surface becomes a thin wall (%1 of %2 samples inside)")
+                      .arg(negative)
+                      .arg(total));
+        }
         int lower = -1, upper = -1;
         for (int row = 0; row < fx.count(); ++row) {
             if (fx.at(row).name == "lower patch") lower = fx.at(row).id;
@@ -335,6 +358,39 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
         check(exEditor.nodeCount() == ex.count(), QString("node editor shows the %1 objects of the fan").arg(ex.count()));
     }
 
+    // the mould insert: the cavity faces come from the history, the cooling rings follow them at distance c
+    {
+        gui::Document ex(registry);
+        int fillet = gui::buildExample(ex, 12);
+        auto byName = [&](std::string const& name) {
+            for (int row = 0; row < ex.count(); ++row) {
+                if (ex.at(row).name == name) return ex.at(row).id;
+            }
+            return -1;
+        };
+        auto faceCount = [&]() {
+            int n = 0;
+            if (auto const* o = ex.object(byName("cavity faces")); o && o->shape) {
+                for (TopExp_Explorer it(o->shape->shape(), TopAbs_FACE); it.More(); it.Next()) ++n;
+            }
+            return n;
+        };
+        auto eval = [&](double x, double y, double z) {
+            auto const* o = ex.object(byName("insert with conformal cooling"));
+            return o && o->ok() ? std::get<sdf::NodePtr>(o->result)->eval(sdf::V3(x, y, z)) : -1e9;
+        };
+        // c = 8: a ring at y = 19 + 8, z = 27; steel between the rings and next to the cavity
+        bool ring = eval(0, 27, 27) > 0 && eval(0, 27, 30) < 0 && eval(0, 22, 27) < 0;
+        int n1 = faceCount();
+        ex.setArguments(fillet, {2.0, 1.0, 9.0});
+        int n2 = faceCount();
+        bool ring2 = eval(0, 27, 27) > 0 && eval(0, 27, 30) < 0;
+        ex.setArguments(byName("cooling distance c"), {11.0, 5.0, 12.0});
+        bool moved = eval(0, 30, 27) > 0 && eval(0, 27, 27) < 0;
+        check(ring && n1 > 5 && n2 == n1 && ring2 && moved,
+              QString("mould insert: %1 cavity faces by history, rings at distance c, follow fillet and c").arg(n1));
+    }
+
     // the selection cases example of the documentation: the slider d switches between the two cases
     {
         gui::Document ex(registry);
@@ -440,6 +496,16 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
                                      32, 0.1);
         check(approx(wall->eval(V3(0.5, 0.5, 0)), -0.05, 0.03) && wall->eval(V3(0.5, 0.5, 0.2)) > 0,
               "sdf: an open surface with a thickness");
+        TopoDS_Face square = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 0, 1, 0, 1).Face();
+        GridPtr autoWall = gridFromShape(square, 40);
+        check(!isClosedShape(square) && isClosedShape(geoml::create_box(1, 1, 1).shape()) &&
+                  autoWall->eval(V3(0.5, 0.5, 0)) < 0 && autoWall->eval(V3(0.5, 0.5, 0.1)) > 0 &&
+                  autoWall->eval(V3(0.5, 0.5, -0.1)) > 0,
+              "sdf: an open surface without a thickness becomes a thin wall");
+        GridPtr side = gridFromShape(square, 40, 0, SurfaceMode::Side);
+        check(side->eval(V3(0.5, 0.5, -0.2)) < 0 && side->eval(V3(0.5, 0.5, 0.2)) > 0 &&
+                  approx(side->eval(V3(0.5, 0.5, -0.2)), -0.2, 0.05),
+              "sdf: the side behind an open surface");
 
         // meshing a sphere: area 4 pi r^2, closed, outward
         TriangleMesh m = meshNode(*ball, ball->bounds(), 48);
@@ -579,7 +645,7 @@ int main(int argc, char* argv[])
     else if (args.contains("--model-view")) {
         window.showRenderView(false);
     }
-    // --render-options mode=xray|clay|studio,cut=x|y|z|off[:position[:flip]],material=0..3,sun=azimuth:elevation
+    // --render-options mode=xray|clay|studio|field,offset=d,lines=step,cut=x|y|z|off[:position[:flip]],material=0..3,sun=azimuth:elevation
     // --render-dir x,y,z: look at the render scene from this direction
     int optionsArg = args.indexOf("--render-options");
     int renderDirArg = args.indexOf("--render-dir");
@@ -593,9 +659,16 @@ int main(int argc, char* argv[])
                 QString key = option.section('=', 0, 0), value = option.section('=', 1);
                 QStringList parts = value.split(':');
                 if (key == "mode") {
-                    s.mode = value == "xray"   ? gui::RenderSettings::Mode::XRay
-                             : value == "clay" ? gui::RenderSettings::Mode::Clay
-                                               : gui::RenderSettings::Mode::Studio;
+                    s.mode = value == "xray"    ? gui::RenderSettings::Mode::XRay
+                             : value == "clay"  ? gui::RenderSettings::Mode::Clay
+                             : value == "field" ? gui::RenderSettings::Mode::Field
+                                                : gui::RenderSettings::Mode::Studio;
+                }
+                else if (key == "offset") {
+                    s.offset = value.toDouble();
+                }
+                else if (key == "lines") {
+                    s.isoStep = value.toDouble();
                 }
                 else if (key == "cut") {
                     s.cut = parts[0] != "off";

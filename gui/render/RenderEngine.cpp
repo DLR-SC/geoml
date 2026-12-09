@@ -139,6 +139,8 @@ uniform vec3 u_fillDir;
 uniform vec2 u_material;
 uniform vec4 u_cut;
 uniform int u_cutOn;
+uniform float u_iso;
+uniform float u_isoStep;
 uniform float u_groundZ;
 uniform int u_groundOn;
 uniform vec3 u_center;
@@ -488,6 +490,27 @@ vec3 shadeGround(vec3 p, vec3 rd, inout uint seed)
     return mix(col, backdrop(rd), fade);
 }
 
+// the signed distance as colors: warm inside, cool outside, an iso-line every u_isoStep, the surface (0)
+// black and the offset surface white
+vec3 fieldColor(vec3 p, float t)
+{
+    float f = mapField(p);
+    float s = u_isoStep;
+    float k = clamp(abs(f) / (10.0 * s), 0.0, 1.0);
+    vec3 c = f < 0.0 ? mix(vec3(0.99, 0.80, 0.62), vec3(0.62, 0.16, 0.08), k)
+                     : mix(vec3(0.80, 0.90, 0.99), vec3(0.10, 0.27, 0.58), k);
+    float px = max(t * u_pixelAngle / s, 1e-5);
+    float g = abs(fract(f / s + 0.5) - 0.5);
+    c *= 1.0 - 0.55 * (1.0 - smoothstep(0.6 * px, 1.6 * px, g));
+    float g5 = abs(fract(f / (5.0 * s) + 0.5) - 0.5) * 5.0;
+    c *= 1.0 - 0.35 * (1.0 - smoothstep(0.9 * px, 2.2 * px, g5));
+    c = mix(c, vec3(0.02), 1.0 - smoothstep(1.2 * px, 2.6 * px, abs(f) / s));
+    if (u_iso != 0.0) {
+        c = mix(c, vec3(1.0), 1.0 - smoothstep(1.0 * px, 2.4 * px, abs(f - u_iso) / s));
+    }
+    return c;
+}
+
 vec3 xray(vec3 ro, vec3 rd, float tMesh, vec3 meshN)
 {
     vec3 c = vec3(0.012, 0.018, 0.03) + vec3(0.02, 0.035, 0.06) * (1.0 - abs(rd.z));
@@ -541,9 +564,10 @@ void main()
         o_color = vec4(xray(ro, rd, tMesh, meshN), 1.0);
         return;
     }
+    bool clay = u_mode == 1 || u_mode == 3;
 
     float metal = u_material.x, rough = u_material.y;
-    if (u_mode == 1) {
+    if (clay) {
         metal = 0.0;
         rough = 0.6;
     }
@@ -551,13 +575,28 @@ void main()
     float t;
     int id;
     vec3 col;
-    if (marchScene(ro, rd, tMesh, t, id)) {
+    bool hit = marchScene(ro, rd, tMesh, t, id);
+    if (u_mode == 3) {
+        // the distance field on the section plane, in front of everything it is in front of
+        float tSurface = hit ? t : tMesh;
+        float dn = dot(rd, u_cut.xyz);
+        float tp = abs(dn) > 1e-6 ? (u_cut.w - dot(ro, u_cut.xyz)) / dn : -1.0;
+        vec3 q = ro + rd * tp;
+        vec3 ext = 0.3 * (u_allHi - u_allLo) + vec3(0.15 * u_radius);
+        bool inside = all(greaterThan(q, u_allLo - ext)) && all(lessThan(q, u_allHi + ext));
+        float tol = max(6.0 * tSurface * u_pixelAngle, 2e-4 * u_radius);
+        if (tp > 0.0 && inside && (tp <= tSurface + tol || id >= 1000)) {
+            o_color = vec4(pow(fieldColor(q, tp), vec3(2.2)), 1.0); // display colors, back to linear
+            return;
+        }
+    }
+    if (hit) {
         vec3 p = ro + rd * t;
-        vec3 alb = u_mode == 1 ? vec3(0.78, 0.77, 0.75) : objectColor(id);
+        vec3 alb = clay ? vec3(0.78, 0.77, 0.75) : objectColor(id);
         vec3 n;
         if (id >= 1000) {
             n = u_cut.xyz; // the section: flat, matte, in a section color
-            alb = mix(alb, vec3(0.80, 0.26, 0.10), u_mode == 1 ? 0.55 : 0.75);
+            alb = mix(alb, vec3(0.80, 0.26, 0.10), clay ? 0.55 : 0.75);
             metal = 0.0;
             rough = 0.75;
         } else {
@@ -569,7 +608,7 @@ void main()
         vec3 p = ro + rd * tMesh;
         vec3 n = normalize(meshN);
         if (dot(n, rd) > 0.0) n = -n; // open surfaces are lit from both sides
-        vec3 alb = u_mode == 1 ? vec3(0.78, 0.77, 0.75) : meshAlb;
+        vec3 alb = clay ? vec3(0.78, 0.77, 0.75) : meshAlb;
         float offs = u_casterEps * 1.5 + 2.0 * tMesh * u_pixelAngle;
         col = shadeSurface(p, n, v, alb, metal, rough, offs, seed);
     } else if (u_groundOn == 1 && rd.z < 0.0 && ro.z > u_groundZ) {
@@ -745,17 +784,27 @@ void RenderEngine::setScene(RenderScene const& scene)
     code += "float cutTerm(vec3 p) { return u_cutOn == 1 ? dot(p, u_cut.xyz) - u_cut.w : -1e10; }\n";
     code += "float mapScene(vec3 p, out int id)\n{\n    float d = 1e10, e;\n    id = -1;\n";
     for (size_t i = 0; i < items.size(); ++i) {
-        code += "    e = " + replaceAll(items[i], "$S", "") + "(p); if (e < d) { d = e; id = " + std::to_string(i) + "; }\n";
+        code += "    e = " + replaceAll(items[i], "$S", "") + "(p) - u_iso; if (e < d) { d = e; id = " + std::to_string(i) +
+                "; }\n";
     }
     code += "    float c = cutTerm(p);\n    if (c > d) { d = c; if (id >= 0) id += 1000; }\n    return d;\n}\n";
     code += "float mapScene_s(vec3 p)\n{\n    float d = 1e10;\n";
     for (auto const& f : items) {
-        code += "    d = min(d, " + replaceAll(f, "$S", "_s") + "(p));\n";
+        code += "    d = min(d, " + replaceAll(f, "$S", "_s") + "(p) - u_iso);\n";
     }
     code += "    return max(d, cutTerm(p));\n}\n";
-    code += "float mapShadow(vec3 p)\n{\n    float d = 1e10;\n";
+    // the distance field of the visible objects (SDF solids, and BRep shapes through their coarse grids)
+    code += "float mapField(vec3 p)\n{\n    sdfExact = true;\n    float d = 1e10;\n";
     for (auto const& f : items) {
         code += "    d = min(d, " + replaceAll(f, "$S", "") + "(p));\n";
+    }
+    for (auto const& f : casters) {
+        code += "    d = min(d, " + replaceAll(f, "$S", "") + "(p));\n";
+    }
+    code += "    sdfExact = false;\n    return d;\n}\n";
+    code += "float mapShadow(vec3 p)\n{\n    float d = 1e10;\n";
+    for (auto const& f : items) {
+        code += "    d = min(d, " + replaceAll(f, "$S", "") + "(p) - u_iso);\n";
     }
     for (auto const& f : casters) {
         code += "    d = min(d, " + replaceAll(f, "$S", "") + "(p));\n";
@@ -978,7 +1027,7 @@ void RenderEngine::drawGBuffer(QMatrix4x4 const& viewProj, int w, int h)
         value = -value;
     }
     m_gbufferProgram->setUniformValue("u_cut", QVector4D(n, float(value)));
-    m_gbufferProgram->setUniformValue("u_cutOn", m_settings.cut ? 1 : 0);
+    m_gbufferProgram->setUniformValue("u_cutOn", sectionOn() ? 1 : 0);
     for (auto const& item : m_scene.meshes) {
         GpuMesh& g = gpuMesh(item.mesh);
         m_gbufferProgram->setUniformValue("u_color",
@@ -1042,14 +1091,17 @@ void RenderEngine::trace(QMatrix4x4 const& viewProj, int w, int h, bool path)
         value = -value;
     }
     p.setUniformValue("u_cut", QVector4D(n, float(value)));
-    p.setUniformValue("u_cutOn", m_settings.cut ? 1 : 0);
+    p.setUniformValue("u_cutOn", sectionOn() ? 1 : 0);
+    p.setUniformValue("u_iso", float(m_settings.offset));
+    p.setUniformValue("u_isoStep", float(isoStep(radius)));
     p.setUniformValue("u_groundZ", float(b.lo.z - 1e-4 * radius));
     p.setUniformValue("u_groundOn", m_settings.ground ? 1 : 0);
     p.setUniformValue("u_center", q3(b.center()));
     p.setUniformValue("u_radius", float(radius));
+    double grow = std::max(m_settings.offset, 0.0);
     sdf::Box3 sb = m_sdfBounds.isEmpty() ? sdf::Box3{sdf::V3(1e30, 1e30, 1e30), sdf::V3(-1e30, -1e30, -1e30)}
-                                         : m_sdfBounds.grown(1e-3 * radius);
-    sdf::Box3 ab = m_shadowBounds.isEmpty() ? sb : m_shadowBounds.grown(1e-3 * radius);
+                                         : m_sdfBounds.grown(1e-3 * radius + grow);
+    sdf::Box3 ab = m_shadowBounds.isEmpty() ? sb : m_shadowBounds.grown(1e-3 * radius + grow);
     p.setUniformValue("u_sdfLo", q3(sb.lo));
     p.setUniformValue("u_sdfHi", q3(sb.hi));
     p.setUniformValue("u_allLo", q3(ab.lo));
@@ -1088,6 +1140,23 @@ void RenderEngine::trace(QMatrix4x4 const& viewProj, int w, int h, bool path)
     p.release();
     glActiveTexture(GL_TEXTURE0);
     glDisable(GL_BLEND);
+}
+
+bool RenderEngine::sectionOn() const
+{
+    return m_settings.cut || m_settings.mode == RenderSettings::Mode::Field;
+}
+
+double RenderEngine::isoStep(double radius) const
+{
+    if (m_settings.isoStep > 0) {
+        return m_settings.isoStep;
+    }
+    // about 25 lines across the scene, at a round number: 1, 2 or 5 times a power of ten
+    double raw = 2.0 * radius / 25.0;
+    double e = std::pow(10.0, std::floor(std::log10(raw)));
+    double m = raw / e;
+    return e * (m < 1.5 ? 1.0 : m < 3.5 ? 2.0 : m < 7.5 ? 5.0 : 10.0);
 }
 
 void RenderEngine::display(unsigned int targetFbo)

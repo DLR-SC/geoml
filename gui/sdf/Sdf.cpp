@@ -810,7 +810,7 @@ std::string Codegen::function(NodePtr const& node)
         node->glsl(*this, inner);
         double margin = 0.08 * length(b.size()) + 1e-9;
         define("float " + name + "(vec3 p) { float b = length(max(max(" + vec(b.lo) + " - p, p - " + vec(b.hi) +
-               "), 0.0)); return b > " + param(margin) + " ? b : " + inner + "(p); }\n");
+               "), 0.0)); return !sdfExact && b > " + param(margin) + " ? b : " + inner + "(p); }\n");
     }
     else {
         node->glsl(*this, name);
@@ -961,6 +961,8 @@ double smoothMax(double a, double b, double k)
 std::string glslPrelude()
 {
     return R"GLSL(
+// true: no culling, the exact distance everywhere (e.g. to draw iso-lines of the distance field)
+bool sdfExact = false;
 float smin(float a, float b, float k) { if (k <= 0.0) return min(a, b); float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
 float smax(float a, float b, float k) { return -smin(-a, -b, k); }
 float sdBox(vec3 p, vec3 b, float r) { vec3 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r; }
@@ -1023,12 +1025,14 @@ float sdGrid(sampler3D tex, vec3 p, vec3 lo, vec3 hi, vec3 a, vec3 b, vec3 slo, 
 {
     vec3 q = clamp(p, lo, hi);
     float o = length(p - q), s = gridSample(tex, q * a + b);
+    if (o > 0.0 && sdfExact) return sqrt(s * s + o * o); // between the bounds s - o and s + o, smooth
     return o > 0.0 ? max(s - o, length(max(max(slo - p, p - shi), 0.0))) : s;
 }
 float sdGrid_s(sampler3D tex, vec3 p, vec3 lo, vec3 hi, vec3 a, vec3 b, vec3 slo, vec3 shi)
 {
     vec3 q = clamp(p, lo, hi);
     float o = length(p - q), s = gridSampleSmooth(tex, q * a + b);
+    if (o > 0.0 && sdfExact) return sqrt(s * s + o * o); // between the bounds s - o and s + o, smooth
     return o > 0.0 ? max(s - o, length(max(max(slo - p, p - shi), 0.0))) : s;
 }
 )GLSL";
