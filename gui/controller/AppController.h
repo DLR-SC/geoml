@@ -14,6 +14,7 @@ namespace gui
 class Document;
 class MainWindow;
 class ViewerController;
+class RenderController;
 
 class AppController : public QObject
 {
@@ -42,10 +43,12 @@ private:
     void afterArgumentsChanged(int objectId, bool wiresChanged);
     void exportBrep();
     void saveImage();
+    void matchRenderView();
 
     Document& m_document;
     MainWindow& m_window;
     ViewerController* m_viewer;
+    RenderController* m_render;
     int m_pickParam = -1;
     bool m_selecting = false;
 };

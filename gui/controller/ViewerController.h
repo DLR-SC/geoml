@@ -3,8 +3,10 @@
 // into object selections or sub-shape picks.
 
 #include "model/Value.h"
+#include "sdf/Sdf.h"
 
 #include <AIS_InteractiveObject.hxx>
+#include <TopoDS_Shape.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 
 #include <QObject>
@@ -49,6 +51,10 @@ private:
     void onViewerSelection();
     void activate(Handle(AIS_InteractiveObject) const& object);
     int objectIdOf(Handle(AIS_InteractiveObject) const& object) const;
+    /// SDF solids are shown as meshes (surface nets), cached per object as long as the solid does not change.
+    TopoDS_Shape sdfPreview(int id, sdf::NodePtr const& node);
+    static constexpr int previewResolution = 110;
+    std::map<int, std::pair<sdf::NodePtr, TopoDS_Shape>> m_sdfPreviews;
 
     Document const& m_document;
     OccViewer* m_viewer;

@@ -1,6 +1,7 @@
 #include "controller/ViewerController.h"
 
 #include "model/Document.h"
+#include "sdf/SdfGrid.h"
 #include "view/OccViewer.h"
 
 #include <AIS_Shape.hxx>
@@ -176,13 +177,23 @@ void ViewerController::display(int id)
 {
     erase(id);
     ModelObject const* object = m_document.object(id);
-    if (!object || !object->ok() || !object->visible || !object->shape || object->shape->is_null()) {
+    if (!object || !object->ok() || !object->visible) {
+        m_viewer->requestRedraw();
+        return;
+    }
+    TopoDS_Shape shape;
+    if (auto node = std::get_if<sdf::NodePtr>(&object->result)) {
+        shape = sdfPreview(id, *node);
+    }
+    else if (object->shape && !object->shape->is_null()) {
+        shape = object->shape->shape();
+    }
+    if (shape.IsNull()) {
         m_viewer->requestRedraw();
         return;
     }
 
     auto const& ctx = m_viewer->context();
-    TopoDS_Shape shape = object->shape->shape();
     Quantity_Color color = toColor(object->color);
 
     Presentation presentation;
@@ -250,6 +261,25 @@ void ViewerController::display(int id)
         m_viewer->fitAll();
     }
     m_viewer->requestRedraw();
+}
+
+TopoDS_Shape ViewerController::sdfPreview(int id, sdf::NodePtr const& node)
+{
+    auto it = m_sdfPreviews.find(id);
+    if (it != m_sdfPreviews.end() && it->second.first == node) {
+        return it->second.second;
+    }
+    TopoDS_Shape shape;
+    sdf::Box3 box = node->bounds();
+    if (!box.isInfinite() && !box.isEmpty()) {
+        try {
+            shape = sdf::meshToShape(sdf::meshNode(*node, box, previewResolution));
+        }
+        catch (std::exception const&) {
+        }
+    }
+    m_sdfPreviews[id] = {node, shape};
+    return shape;
 }
 
 void ViewerController::redisplayAll()

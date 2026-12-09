@@ -1,6 +1,7 @@
 # geoml-gui: an interactive Qt application to experiment with the geoml API
 
 find_package(Qt5 5.12 REQUIRED COMPONENTS Core Gui Widgets)
+find_package(OpenGL REQUIRED)
 
 set(CMAKE_AUTOMOC ON)
 
@@ -25,6 +26,16 @@ set(GEOML_GUI_SOURCES
     operations/NamingOperations.cpp
     operations/UtilityOperations.cpp
     operations/ParamOperations.cpp
+    operations/SdfOperations.cpp
+
+    sdf/Sdf.h
+    sdf/Sdf.cpp
+    sdf/SdfGrid.h
+    sdf/SdfGrid.cpp
+
+    render/RenderScene.h
+    render/RenderEngine.h
+    render/RenderEngine.cpp
 
     view/OccViewer.h
     view/OccViewer.cpp
@@ -38,6 +49,8 @@ set(GEOML_GUI_SOURCES
     view/PropertiesView.cpp
     view/NodeEditor.h
     view/NodeEditor.cpp
+    view/RenderView.h
+    view/RenderView.cpp
     view/MainWindow.h
     view/MainWindow.cpp
 
@@ -45,6 +58,8 @@ set(GEOML_GUI_SOURCES
     controller/ViewerController.cpp
     controller/AppController.h
     controller/AppController.cpp
+    controller/RenderController.h
+    controller/RenderController.cpp
     controller/Examples.h
     controller/Examples.cpp
 )
@@ -57,6 +72,7 @@ target_compile_features(geoml-gui PRIVATE cxx_std_17)
 target_link_libraries(geoml-gui PRIVATE
     geoml
     Qt5::Widgets
+    OpenGL::GL
     TKV3d TKService TKOpenGl TKMesh TKHLR
 )
 

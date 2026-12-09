@@ -19,6 +19,7 @@ ObjectKind kindOf(Payload const& payload)
     case 11: return ObjectKind::BlendSurfaceConnection;
     case 12: return ObjectKind::Scalar;
     case 13: return ObjectKind::Number;
+    case 14: return ObjectKind::Sdf;
     default: return ObjectKind::None;
     }
 }
@@ -39,6 +40,7 @@ std::string kindName(ObjectKind kind)
     case ObjectKind::BlendSurfaceConnection: return "BlendSurfaceConnection";
     case ObjectKind::Scalar: return "Value";
     case ObjectKind::Number: return "Number";
+    case ObjectKind::Sdf: return "SDF";
     default: return "-";
     }
 }

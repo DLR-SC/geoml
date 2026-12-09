@@ -1,6 +1,7 @@
 #include "controller/AppController.h"
 
 #include "controller/Examples.h"
+#include "controller/RenderController.h"
 #include "controller/ViewerController.h"
 #include "model/Document.h"
 #include "view/MainWindow.h"
@@ -10,6 +11,7 @@
 #include "view/OperationBrowser.h"
 #include "view/ParameterEditor.h"
 #include "view/PropertiesView.h"
+#include "view/RenderView.h"
 
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
@@ -28,6 +30,15 @@ AppController::AppController(Document& document, MainWindow& window, QObject* pa
     , m_window(window)
 {
     m_viewer = new ViewerController(document, window.viewer(), this);
+    m_render = new RenderController(document, window.renderView(), this);
+    connect(&window, &MainWindow::renderViewShown, m_render, &RenderController::viewShown);
+    connect(window.renderView(), &RenderView::matchModelViewRequested, this, &AppController::matchRenderView);
+    connect(window.renderView(), &RenderView::saveImageRequested, this, &AppController::saveImage);
+    connect(window.renderView()->canvas(), &RenderCanvas::errorChanged, this, [this](QString const& error) {
+        if (!error.isEmpty()) {
+            m_window.log(tr("Render view: %1").arg(error), true);
+        }
+    });
     ParameterEditor* editor = window.parameterEditor();
     ObjectListModel* list = window.objectListModel();
 
@@ -297,7 +308,14 @@ void AppController::loadExample(int index)
                 m_window.viewer()->view()->SetProj(direction->X(), direction->Y(), direction->Z());
             }
             m_viewer->fitAll();
+            matchRenderView();
         });
+        auto render = exampleRenderSettings(index);
+        m_window.renderView()->setSettings(render.value_or(RenderSettings()));
+        if (render) {
+            m_window.showRenderView(true);
+        }
+        m_render->scheduleRebuild();
         if (select >= 0) {
             m_window.selectObject(select);
         }
@@ -336,6 +354,13 @@ void AppController::exportBrep()
     }
 }
 
+void AppController::matchRenderView()
+{
+    double x = 0, y = 0, z = 1;
+    m_window.viewer()->view()->Proj(x, y, z);
+    m_window.renderView()->canvas()->setViewDirection(sdf::V3(x, y, z));
+}
+
 void AppController::saveImage()
 {
     QString fileName =
@@ -343,7 +368,9 @@ void AppController::saveImage()
     if (fileName.isEmpty()) {
         return;
     }
-    if (m_window.viewer()->saveImage(fileName)) {
+    bool saved = m_window.isRenderViewShown() ? m_window.renderView()->canvas()->grabFramebuffer().save(fileName)
+                                              : m_window.viewer()->saveImage(fileName);
+    if (saved) {
         m_window.log(tr("Saved %1").arg(fileName));
     }
     else {

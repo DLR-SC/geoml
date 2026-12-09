@@ -1,6 +1,7 @@
 #include "model/Operation.h"
 
 #include "model/Document.h"
+#include "sdf/SdfGrid.h"
 
 #include <geoml/geom_topo_conversions/geom_topo_conversions.h>
 
@@ -389,6 +390,34 @@ std::vector<geoml::Shape> Arguments::shapes(std::string const& name) const
     std::vector<geoml::Shape> result;
     for (auto const& r : refList(name)) {
         result.push_back(m_document.shape(r));
+    }
+    return result;
+}
+
+sdf::NodePtr Arguments::sdfOf(ObjectRef const& r) const
+{
+    if (!r.isSubShape()) {
+        if (auto node = std::get_if<sdf::NodePtr>(&m_document.payload(r))) {
+            return *node;
+        }
+    }
+    geoml::Shape s = m_document.shape(r);
+    return sdf::gridNode(sdf::gridFromShape(s.shape(), sdfResolution));
+}
+
+sdf::NodePtr Arguments::sdf(std::string const& name) const
+{
+    return sdfOf(ref(name));
+}
+
+std::vector<sdf::NodePtr> Arguments::sdfs(std::string const& name) const
+{
+    std::vector<sdf::NodePtr> result;
+    for (auto const& r : refList(name)) {
+        result.push_back(sdfOf(r));
+    }
+    if (result.empty()) {
+        throw std::runtime_error("select an object for " + describe(name));
     }
     return result;
 }

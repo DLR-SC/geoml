@@ -122,11 +122,18 @@ public:
     std::vector<Handle(Geom_Curve)> curves(std::string const& name) const;
     std::vector<geoml::Shape> shapes(std::string const& name) const;
 
+    /// An SDF solid. Shapes are converted to distance grids on the fly (with sdfResolution cells along their
+    /// longest side), so BRep and SDF geometry can be mixed freely.
+    sdf::NodePtr sdf(std::string const& name) const;
+    std::vector<sdf::NodePtr> sdfs(std::string const& name) const;
+    static constexpr int sdfResolution = 160;
+
 private:
     Value const& value(std::string const& name) const;
     /// The result of the object a wired value parameter is connected to, or nullptr if it is not wired.
     Payload const* wired(std::string const& name) const;
     std::string describe(std::string const& name) const;
+    sdf::NodePtr sdfOf(ObjectRef const& ref) const;
 
     Document const& m_document;
     OperationSpec const& m_spec;

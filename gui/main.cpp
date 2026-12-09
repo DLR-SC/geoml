@@ -10,10 +10,13 @@
 #include "controller/Examples.h"
 #include "model/Document.h"
 #include "operations/Operations.h"
+#include "sdf/SdfGrid.h"
 #include "view/MainWindow.h"
 #include "view/NodeEditor.h"
 #include "view/OccViewer.h"
+#include "view/RenderView.h"
 
+#include <cstdio>
 #include <geoml/geoml.h>
 
 #include <QApplication>
@@ -26,13 +29,21 @@
 #include <QPixmap>
 #include <QTextStream>
 
+#include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepGProp.hxx>
+#include <geoml/primitives/modeling.hpp>
+#include <gp_Pln.hxx>
+
+#include <map>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
 #include <TopoDS.hxx>
 #include <TopExp_Explorer.hxx>
 #include <QStringList>
+#include <QTime>
 #include <QTimer>
+
+#include <memory>
 
 namespace
 {
@@ -118,11 +129,17 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
                                          {ObjectRef{lower}, lowerEdge, 2, true, 1.0, 1.0})};
         ObjectRef surfConnB{fx.addObject("Blending/BlendSurfaceConnection",
                                          {ObjectRef{upper}, upperEdge, 1, true, 1.0, 1.0})};
+        ObjectRef sdfSphere{fx.addObject("SDF primitives/sphere", {gp_Pnt(1, 0.5, 0.5), 0.7})};
 
         auto bind = [&](gui::OperationSpec const& spec, gui::ParamSpec const& p) -> gui::Value {
             std::string const& n = p.name;
             std::string const& cat = spec.category;
             bool curveBlend = spec.name.find("urve") != std::string::npos;
+            if (cat.rfind("SDF", 0) == 0) {
+                // an SDF solid and a BRep solid: the operations mix both
+                if (p.type == gui::ParamType::RefList) return RefList{sdfSphere, cylinder};
+                return n == "shape" ? box : sdfSphere;
+            }
             if (p.type == gui::ParamType::RefList) {
                 if (n == "points") return pointRefs;
                 return n == "vcurves" ? vcurves : ucurves;
@@ -369,6 +386,94 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
               QString("history: 6 faces come only from the box (%1)").arg(value("number of box faces").c_str()));
     }
 
+    // SDF modelling: distances, BRep to SDF conversion (winding number signs), meshing, GLSL
+    {
+        using namespace sdf;
+        auto approx = [](double a, double b, double tol) { return std::fabs(a - b) <= tol; };
+        NodePtr ball = sphere(V3(0, 0, 0), 1.0);
+        check(approx(ball->eval(V3(2, 0, 0)), 1.0, 1e-12) && approx(ball->eval(V3()), -1.0, 1e-12), "sdf: sphere distances");
+        NodePtr blob = unite({ball, sphere(V3(1.5, 0, 0), 1.0)}, 0.5);
+        check(blob->eval(V3(0.75, 0.75, 0)) < 0 && unite({ball, sphere(V3(1.5, 0, 0), 1.0)})->eval(V3(0.75, 0.75, 0)) > 0,
+              "sdf: smooth union fills the crease");
+        NodePtr hollow = shell(ball, 0.2);
+        check(hollow->eval(V3()) > 0.7 && hollow->eval(V3(0.9, 0, 0)) < 0, "sdf: an inward shell is hollow");
+        NodePtr row = linearArray(sphere(V3(0, 0, 0), 0.3), 5, V3(1, 0, 0));
+        check(approx(row->eval(V3(4, 0, 0)), -0.3, 1e-9) && approx(row->eval(V3(5, 0, 0)), 0.7, 1e-9) &&
+                  approx(row->eval(V3(2.5, 0, 0)), 0.2, 1e-9),
+              "sdf: linear array");
+        NodePtr ring = polarArray(sphere(V3(2, 0, 0), 0.3), 6, V3(), V3(0, 0, 1));
+        check(approx(ring->eval(V3(2 * std::cos(M_PI / 3 * 4), 2 * std::sin(M_PI / 3 * 4), 0)), -0.3, 1e-9),
+              "sdf: polar array");
+        NodePtr turned = rotate(box(V3(1, 0, 0), V3(1, 1, 1)), V3(), V3(0, 0, 1), M_PI / 2);
+        check(approx(turned->eval(V3(0, 1, 0)), -0.5, 1e-9), "sdf: rotation");
+
+        // a BRep box (2 x 1 x 1) as a distance grid
+        geoml::Shape brepBox = geoml::create_box(2, 1, 1);
+        GridPtr g = gridFromShape(brepBox.shape(), 64);
+        double h = g->spacing();
+        check(approx(g->eval(V3(1, 0.5, 0.5)), -0.5, 0.5 * h) && approx(g->eval(V3(3, 0.5, 0.5)), 1.0, 0.5 * h) &&
+                  approx(g->eval(V3(1, 0.5, 1.2)), 0.2, 0.5 * h) && g->eval(V3(1.9, 0.9, 0.9)) < 0,
+              QString("sdf: BRep box to grid (h = %1, center %2)").arg(h).arg(g->eval(V3(1, 0.5, 0.5))));
+        // outside the grid the distance must not overestimate, or ray marching steps into the solid
+        bool lowerBound = true;
+        for (int i = 0; i < 200; ++i) {
+            V3 p(-6 + 0.07 * i, 7 * std::sin(0.37 * i), 5 * std::cos(0.23 * i));
+            V3 q = vmin(vmax(p, V3(0, 0, 0)), V3(2, 1, 1));
+            lowerBound = lowerBound && g->eval(p) <= length(p - q) + h && g->eval(p) > 0;
+        }
+        check(lowerBound, "sdf: outside a grid the distance is a lower bound");
+        check(gridFromShape(brepBox.shape(), 64) == g, "sdf: converting the same shape again uses the cache");
+        int wrongSigns = 0;
+        NodePtr exactBox = box(V3(1, 0.5, 0.5), V3(2, 1, 1));
+        for (int i = 0; i < 2000; ++i) {
+            V3 p(-0.5 + 3.0 * ((i * 37) % 101) / 100.0, -0.5 + 2.0 * ((i * 53) % 103) / 102.0,
+                 -0.5 + 2.0 * ((i * 71) % 107) / 106.0);
+            double exact = exactBox->eval(p);
+            if (std::fabs(exact) > 1.5 * h && (exact < 0) != (g->eval(p) < 0)) {
+                ++wrongSigns;
+            }
+        }
+        check(wrongSigns == 0, QString("sdf: winding number signs of the box grid (%1 wrong)").arg(wrongSigns));
+
+        // an open surface with a thickness
+        GridPtr wall = gridFromShape(BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 0, 1, 0, 1).Face(),
+                                     32, 0.1);
+        check(approx(wall->eval(V3(0.5, 0.5, 0)), -0.05, 0.03) && wall->eval(V3(0.5, 0.5, 0.2)) > 0,
+              "sdf: an open surface with a thickness");
+
+        // meshing a sphere: area 4 pi r^2, closed, outward
+        TriangleMesh m = meshNode(*ball, ball->bounds(), 48);
+        double area = 0, outward = 0;
+        std::map<std::pair<int, int>, int> edges;
+        for (auto const& t : m.triangles) {
+            V3 n = cross(m.vertices[t[1]] - m.vertices[t[0]], m.vertices[t[2]] - m.vertices[t[0]]);
+            area += 0.5 * length(n);
+            outward += dot(n, (m.vertices[t[0]] + m.vertices[t[1]] + m.vertices[t[2]]) / 3.0);
+            for (int e = 0; e < 3; ++e) {
+                edges[{t[e], t[(e + 1) % 3]}]++;
+            }
+        }
+        int unpaired = 0;
+        for (auto const& [e, count] : edges) {
+            if (count != 1 || edges.count({e.second, e.first}) == 0) {
+                ++unpaired;
+            }
+        }
+        check(approx(area, 4 * M_PI, 0.03 * 4 * M_PI) && unpaired == 0 && outward > 0,
+              QString("sdf: meshing a sphere (%1 triangles, area %2, %3 open edges)")
+                  .arg(m.triangles.size()).arg(area).arg(unpaired));
+        GridPtr back = gridFromShape(meshToShape(m), 40);
+        check(approx(back->eval(V3()), -1.0, 0.05), QString("sdf: a mesh converts back to a grid (%1)").arg(back->eval(V3())));
+
+        // GLSL: one function per node, shared subtrees once, numbers in the parameter array
+        Codegen cg;
+        NodePtr shared = sphere(V3(0, 0, 1), 0.5);
+        std::string fn = cg.function(unite({shared, translate(shared, V3(1, 0, 0)), gridNode(g)}, 0.1));
+        check(cg.code().find("float " + fn + "(vec3 p)") != std::string::npos && cg.grids().size() == 1 &&
+                  nodeCount(unite({shared, translate(shared, V3(1, 0, 0))})) == 3 && cg.params().size() > 10,
+              QString("sdf: GLSL code generation (%1 parameters)").arg(cg.params().size()));
+    }
+
     out << (failures == 0 ? "ALL PASSED" : QString::number(failures) + " FAILURES") << '\n';
     return failures;
 }
@@ -377,6 +482,9 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
 
 int main(int argc, char* argv[])
 {
+    // the render view needs desktop OpenGL 3.3 (Qt would otherwise pick ANGLE on some systems)
+    QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL);
+    QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
     QApplication app(argc, argv);
     QApplication::setApplicationName("geoml GUI");
 
@@ -406,6 +514,26 @@ int main(int argc, char* argv[])
     if (!args.contains("--empty")) {
         controller.loadExample(example);
     }
+    // --show "name;name": show only these objects (for checking intermediate results of examples)
+    int showArg = args.indexOf("--show");
+    if (showArg >= 0 && showArg + 1 < args.size()) {
+        QStringList names = args[showArg + 1].split(';');
+        for (int row = 0; row < document.count(); ++row) {
+            auto const& o = document.at(row);
+            document.setVisible(o.id, names.contains(QString::fromStdString(o.name)));
+        }
+    }
+
+    // --print-errors: list the objects whose evaluation failed (for checking examples)
+    if (args.contains("--print-errors")) {
+        for (int row = 0; row < document.count(); ++row) {
+            auto const& o = document.at(row);
+            if (!o.error.empty()) {
+                std::fprintf(stderr, "error: %s: %s\n", o.name.c_str(), o.error.c_str());
+            }
+        }
+        std::fflush(stderr);
+    }
     if (args.contains("--control-nets")) {
         controller.setControlNetsVisible(true);
     }
@@ -430,9 +558,77 @@ int main(int argc, char* argv[])
         }
     }
 
+    // --render: show the render view; --samples n: how many samples a screenshot of it waits for
+    if (args.contains("--render")) {
+        window.showRenderView(true);
+    }
+    else if (args.contains("--model-view")) {
+        window.showRenderView(false);
+    }
+    // --render-options mode=xray|clay|studio,cut=x|y|z|off[:position[:flip]],material=0..3,sun=azimuth:elevation
+    // --render-dir x,y,z: look at the render scene from this direction
+    int optionsArg = args.indexOf("--render-options");
+    int renderDirArg = args.indexOf("--render-dir");
+    QString options = optionsArg >= 0 && optionsArg + 1 < args.size() ? args[optionsArg + 1] : QString();
+    QString renderDir = renderDirArg >= 0 && renderDirArg + 1 < args.size() ? args[renderDirArg + 1] : QString();
+    if (!options.isEmpty() || !renderDir.isEmpty()) {
+        QTimer::singleShot(1000, &window, [&window, options, renderDir]() {
+            gui::RenderView* view = window.renderView();
+            gui::RenderSettings s = view->canvas()->settings();
+            for (QString const& option : options.split(',', Qt::SkipEmptyParts)) {
+                QString key = option.section('=', 0, 0), value = option.section('=', 1);
+                QStringList parts = value.split(':');
+                if (key == "mode") {
+                    s.mode = value == "xray"   ? gui::RenderSettings::Mode::XRay
+                             : value == "clay" ? gui::RenderSettings::Mode::Clay
+                                               : gui::RenderSettings::Mode::Studio;
+                }
+                else if (key == "cut") {
+                    s.cut = parts[0] != "off";
+                    s.cutAxis = parts[0] == "x" ? 0 : parts[0] == "y" ? 1 : 2;
+                    if (parts.size() > 1) {
+                        s.cutPosition = parts[1].toDouble();
+                    }
+                    s.cutFlip = parts.size() > 2 && parts[2] == "flip";
+                }
+                else if (key == "material") {
+                    s.material = static_cast<gui::RenderSettings::Material>(value.toInt());
+                }
+                else if (key == "sun" && parts.size() == 2) {
+                    s.sunAzimuth = parts[0].toDouble();
+                    s.sunElevation = parts[1].toDouble();
+                }
+            }
+            view->setSettings(s);
+            QStringList xyz = renderDir.split(',');
+            if (xyz.size() == 3) {
+                view->canvas()->setViewDirection(sdf::V3(xyz[0].toDouble(), xyz[1].toDouble(), xyz[2].toDouble()));
+                view->canvas()->fitAll();
+            }
+        });
+    }
+    int samplesArg = args.indexOf("--samples");
+    int samples = samplesArg >= 0 && samplesArg + 1 < args.size() ? args[samplesArg + 1].toInt() : 64;
+
     // --screenshot <file>: save a picture of the window once it has settled, then quit (used for docs and checks)
     int shot = args.indexOf("--screenshot");
-    if (shot >= 0 && shot + 1 < args.size()) {
+    if (shot >= 0 && shot + 1 < args.size() && window.isRenderViewShown()) {
+        QString file = args[shot + 1];
+        auto timer = new QTimer(&window);
+        auto started = std::make_shared<QTime>(QTime::currentTime());
+        QObject::connect(timer, &QTimer::timeout, &window, [&window, file, samples, started]() {
+            int done = window.renderView()->canvas()->sampleCount();
+            if (started->msecsTo(QTime::currentTime()) < 1500 ||
+                (done < samples && started->msecsTo(QTime::currentTime()) < 180000)) {
+                return;
+            }
+            window.grab().save(file);
+            window.renderView()->canvas()->grabFramebuffer().save(file + ".render.png");
+            QApplication::quit();
+        });
+        timer->start(200);
+    }
+    else if (shot >= 0 && shot + 1 < args.size()) {
         QString file = args[shot + 1];
         QTimer::singleShot(2500, &window, [&window, file]() {
             // the OpenGL view is a native child window that a window grab does not capture:

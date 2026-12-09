@@ -3,6 +3,8 @@
 #include "model/Document.h"
 
 #include <BRep_Tool.hxx>
+#include <gp_Pnt2d.hxx>
+#include <gp_Vec2d.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
@@ -785,6 +787,288 @@ int airliner(Document& doc)
     return wingShift;
 }
 
+// ---- a cooled high-pressure turbine blade: BRep airfoil (geoml loft) + SDF cooling structure
+//
+// Coordinates in mm: z radial (span), x axial, y tangential. The airfoil is designed in a chord frame (u along
+// the chord from the stacking point, v across it) and turned by the stagger angle, which grows linearly with
+// the span (the twist). The cooling features are designed in the same, untwisted chord frame and are turned
+// and twisted by the SDF operations "rotate" and "twist" at the same rate: they follow the BRep airfoil.
+namespace turbine
+{
+constexpr double chord = 34.0;
+constexpr double thicknessRatio = 0.30; // maximum thickness / chord
+constexpr double stackT = 0.45;         // stacking point at 45 % chord on the camber line
+constexpr double stagger0 = -32.0;      // stagger at the root, degrees around z
+constexpr double twistRate = -0.30;     // degrees per mm of span
+constexpr double span = 50.0;
+constexpr double cavityBottom = 1.5, cavityTop = 46.5, tipPocketDepth = 1.3;
+
+// camber line: a cubic with an inlet angle of 37 deg and an outlet angle of -27 deg (relative to the chord)
+double camber(double t)
+{
+    return chord * (0.75 * t - 1.0 * t * t + 0.25 * t * t * t);
+}
+double camberSlope(double t)
+{
+    return 0.75 - 2.0 * t + 0.75 * t * t;
+}
+double halfThickness(double t)
+{
+    t = std::clamp(t, 0.0, 1.0);
+    double naca = 0.2969 * std::sqrt(t) - 0.1260 * t - 0.3516 * t * t + 0.2843 * t * t * t - 0.1036 * t * t * t * t;
+    return chord * (5.0 * thicknessRatio * naca + 0.011 * t);
+}
+
+// a point of the chord frame relative to the stacking point
+gp_Pnt2d chordFrame(double x, double y)
+{
+    return gp_Pnt2d(x - stackT * chord, y - camber(stackT));
+}
+// the point at chord fraction t, at a fraction s of the half thickness (+1 suction side, -1 pressure side)
+gp_Pnt2d surfacePoint(double t, double s)
+{
+    double slope = camberSlope(t), n = std::sqrt(1 + slope * slope);
+    double h = s * halfThickness(t);
+    return chordFrame(t * chord - h * slope / n, camber(t) + h / n);
+}
+
+PointList section(double z)
+{
+    double g = (stagger0 + twistRate * z) * M_PI / 180.0;
+    PointList points;
+    auto add = [&](gp_Pnt2d const& p) {
+        points.push_back(gp_Pnt(p.X() * std::cos(g) - p.Y() * std::sin(g), p.X() * std::sin(g) + p.Y() * std::cos(g), z));
+    };
+    int n = 30;
+    // around the rounded trailing edge, over the suction side to the leading edge and back over the pressure side
+    double te = halfThickness(1.0), slope = camberSlope(1.0), m = std::sqrt(1 + slope * slope);
+    add(chordFrame(chord + 0.8 * te / m, camber(1.0) + 0.8 * te * slope / m));
+    for (int i = 0; i <= n; ++i) {
+        add(surfacePoint(0.5 * (1 + std::cos(M_PI * i / n)), 1.0));
+    }
+    for (int i = n - 1; i >= 0; --i) {
+        add(surfacePoint(0.5 * (1 + std::cos(M_PI * i / n)), -1.0));
+    }
+    points.push_back(points.front());
+    return points;
+}
+
+gp_Pnt P(gp_Pnt2d const& p, double z)
+{
+    return gp_Pnt(p.X(), p.Y(), z);
+}
+gp_Pnt C(double t, double z) // on the camber line
+{
+    return P(chordFrame(t * chord, camber(t)), z);
+}
+} // namespace turbine
+
+int cooledTurbineBlade(Document& doc)
+{
+    using namespace turbine;
+    Color metal{0.80, 0.74, 0.62};
+    gp_Pnt O(0, 0, 0);
+    gp_Vec Z(0, 0, 1);
+    auto sdf = [&](std::string const& op, std::vector<Value> args, std::string const& name) {
+        int id = doc.addObject("SDF " + op, std::move(args), name);
+        doc.setVisible(id, false);
+        return id;
+    };
+
+    // parameters
+    int wall = doc.addObject("Params/Number slider", {1.0, 0.6, 1.6}, "wall thickness (mm)");
+    int pinRadius = doc.addObject("Params/Number slider", {0.65, 0.35, 0.9}, "pin fin radius (mm)");
+    int holeRadius = doc.addObject("Params/Number slider", {0.32, 0.2, 0.5}, "film hole radius (mm)");
+    int filletRadius = doc.addObject("Params/Number slider", {1.6, 0.0, 3.0}, "platform fillet (mm)");
+
+    // ---- BRep: the airfoil, lofted through twisted sections with geoml, capped to a solid
+    std::vector<PointList> stations;
+    for (double z : {-3.0, 6.0, 15.0, 24.0, 33.0, 42.0, span}) {
+        stations.push_back(section(z));
+    }
+    int airfoilSurface = loft(doc, "airfoil surface", stations, 3, true);
+    doc.setVisible(airfoilSurface, false);
+    int airfoil = doc.addObject("Utilities/make_solid (cap planar ends)", {R(airfoilSurface), 1e-4}, "airfoil (BRep)");
+    doc.setColor(airfoil, metal);
+    doc.setVisible(airfoil, false);
+
+    // ---- BRep: the platform, a box
+    int platformBox = doc.addObject("Primitives/create_box", {44.0, 34.0, 4.0}, "platform box");
+    doc.setVisible(platformBox, false);
+    int platform = doc.addObject("Transformations/translate (shape)", {R(platformBox), gp_Vec(-22, -17, -4), 1.0},
+                                 "platform (BRep)");
+    doc.setVisible(platform, false);
+
+    // ---- BRep to SDF
+    int airfoilSdf = sdf("conversions/from shape (BRep to SDF)", {R(airfoil), 220, 0.0}, "airfoil (SDF)");
+    int platformSdf = sdf("conversions/from shape (BRep to SDF)", {R(platform), 96, 0.0}, "platform (SDF)");
+
+    // ---- SDF: a fir-tree root, extruded along the axial direction
+    RefList rootParts;
+    rootParts.push_back(R(sdf("primitives/box", {gp_Pnt(0, 0, -13.5), gp_Vec(34, 7.5, 19), 0.8}, "root core")));
+    double lobeZ[] = {-7.5, -12.5, -17.5}, lobeY[] = {5.6, 4.6, 3.6}, lobeR[] = {2.0, 1.8, 1.6};
+    for (int i = 0; i < 3; ++i) {
+        int lobe = sdf("primitives/capsule",
+                       {gp_Pnt(-17, lobeY[i], lobeZ[i]), gp_Pnt(17, lobeY[i], lobeZ[i]), lobeR[i]},
+                       "root lobe " + std::to_string(i + 1));
+        rootParts.push_back(R(sdf("transformations & patterns/mirror copy", {R(lobe), O, gp_Vec(0, 1, 0)},
+                                  "root lobes " + std::to_string(i + 1))));
+    }
+    int root = sdf("operations/union", {rootParts, 0.9}, "fir-tree root");
+
+    // the solid body: smooth unions are fillets
+    int body = sdf("operations/union", {RefList{R(airfoilSdf), R(platformSdf)}, R(filletRadius)},
+                   "airfoil + platform (filleted)");
+    body = sdf("operations/union", {RefList{R(body), R(root)}, 0.8}, "blade body");
+
+    // ---- the cooling cavity: the airfoil, offset inwards by the wall thickness, between hub and tip cap
+    int minusWall = doc.addObject("Math/a * b", {R(wall), -1.0}, "-wall");
+    doc.setVisible(minusWall, false);
+    int inner = sdf("operations/offset", {R(airfoilSdf), R(minusWall)}, "airfoil inside the walls");
+    int below = sdf("primitives/half_space", {gp_Pnt(0, 0, cavityTop), Z}, "below the tip cap");
+    int above = sdf("primitives/half_space", {gp_Pnt(0, 0, cavityBottom), -Z}, "above the hub");
+    int cavity = sdf("operations/intersection", {RefList{R(inner), R(below), R(above)}, 0.6}, "cavity");
+
+    // everything below is designed in the untwisted chord frame and then follows the airfoil
+    auto follow = [&](int id, std::string const& name) {
+        int turned = sdf("transformations & patterns/rotate", {R(id), O, Z, stagger0}, name + " (staggered)");
+        return sdf("transformations & patterns/twist", {R(turned), O, Z, twistRate}, name);
+    };
+    double vBig = 30.0; // across the whole airfoil: the cavity trims it
+
+    // ribs: a three-pass serpentine between the leading edge passage and the trailing edge pin bank
+    struct Rib
+    {
+        double t, z0, z1;
+    };
+    RefList inserts;
+    int k = 0;
+    for (Rib rib : {Rib{0.22, -5, 60}, Rib{0.38, -5, cavityTop - 3.5}, Rib{0.53, cavityBottom + 4.0, 60},
+                    Rib{0.68, -5, 60}}) {
+        gp_Pnt c = C(rib.t, 0.5 * (rib.z0 + rib.z1));
+        double angle = std::atan(camberSlope(rib.t)) * 180 / M_PI + 90; // across the camber line
+        int box = sdf("primitives/box", {c, gp_Vec(1.1, vBig, rib.z1 - rib.z0), 0.0}, "rib " + std::to_string(++k));
+        inserts.push_back(R(sdf("transformations & patterns/rotate", {R(box), c, Z, angle - 90},
+                                "rib " + std::to_string(k) + " (across the camber line)")));
+    }
+
+    // a gyroid lattice fills the leading edge passage: impingement cooling and stiffness
+    int gyroid = sdf("primitives/gyroid lattice", {2.6, 0.32, true, O}, "gyroid lattice");
+    gp_Pnt2d le0 = chordFrame(-4, 0), le1 = chordFrame(0.22 * chord, 0);
+    int leRegion = sdf("primitives/box",
+                       {gp_Pnt(0.5 * (le0.X() + le1.X()), 0, 25), gp_Vec(le1.X() - le0.X(), vBig, 60), 0.0},
+                       "leading edge passage region");
+    inserts.push_back(R(sdf("operations/intersection", {RefList{R(gyroid), R(leRegion)}, 0.0}, "leading edge gyroid")));
+
+    // a staggered pin fin bank in the trailing edge passage, from wall to wall
+    double pinStep = 2.6;
+    for (int column = 0; column < 3; ++column) {
+        double t = 0.73 + 0.06 * column;
+        double z0 = cavityBottom + 1.0 + (column % 2) * 0.5 * pinStep;
+        gp_Pnt c = C(t, z0);
+        int pin = sdf("primitives/cylinder",
+                      {gp_Pnt(c.X(), c.Y() - 10, z0), gp_Pnt(c.X(), c.Y() + 10, z0), R(pinRadius)},
+                      "pin " + std::to_string(column + 1));
+        inserts.push_back(R(sdf("transformations & patterns/linear array", {R(pin), 17, gp_Vec(0, 0, pinStep)},
+                                "pin column " + std::to_string(column + 1))));
+    }
+    int insertsDesign = sdf("operations/union", {inserts, 0.35}, "ribs, gyroid and pins (chord frame)");
+    int insertsBlade = follow(insertsDesign, "ribs, gyroid and pins");
+
+    // turbulators: angled trip strips on the pressure and suction walls of the serpentine passages
+    RefList trips;
+    double tripT[] = {0.30, 0.455, 0.605};
+    for (int i = 0; i < 3; ++i) {
+        gp_Pnt c = C(tripT[i], cavityBottom + 2.5);
+        int strip = sdf("primitives/box", {c, gp_Vec(5.5, vBig, 0.55), 0.1}, "trip strip " + std::to_string(i + 1));
+        strip = sdf("transformations & patterns/rotate", {R(strip), c, gp_Vec(0, 1, 0), i % 2 ? -45.0 : 45.0},
+                    "angled trip strip " + std::to_string(i + 1));
+        trips.push_back(R(sdf("transformations & patterns/linear array", {R(strip), 14, gp_Vec(0, 0, 3.0)},
+                              "trip strips " + std::to_string(i + 1))));
+    }
+    int tripsDesign = sdf("operations/union", {trips, 0.0}, "trip strips (chord frame)");
+    int tripsBlade = follow(tripsDesign, "trip strips");
+    int core = sdf("operations/offset", {R(cavity), -0.6}, "cavity core");
+    int nearWall = sdf("operations/difference", {R(cavity), RefList{R(core)}, 0.0}, "near the cavity walls");
+    int turbulators = sdf("operations/intersection", {RefList{R(tripsBlade), R(nearWall)}, 0.15}, "turbulators");
+
+    // coolant feeds from the bottom of the root into the passages
+    RefList feeds;
+    double feedT[] = {0.10, 0.30, 0.76};
+    for (int i = 0; i < 3; ++i) {
+        gp_Pnt top = C(feedT[i], cavityBottom + 1.0);
+        double g = stagger0 * M_PI / 180;
+        gp_Pnt topGlobal(top.X() * std::cos(g) - top.Y() * std::sin(g), top.X() * std::sin(g) + top.Y() * std::cos(g),
+                         top.Z());
+        feeds.push_back(R(sdf("primitives/capsule",
+                              {gp_Pnt(0.75 * topGlobal.X(), 0, -24), topGlobal, i == 1 ? 1.5 : 1.2},
+                              "coolant feed " + std::to_string(i + 1))));
+    }
+    int feed = sdf("operations/union", {feeds, 0.0}, "coolant feeds");
+
+    int coolant = sdf("operations/difference", {R(cavity), RefList{R(insertsBlade), R(turbulators)}, 0.25},
+                      "coolant passages");
+    coolant = sdf("operations/union", {RefList{R(coolant), R(feed)}, 0.8}, "coolant passages and feeds");
+
+    // ---- holes: showerhead and film cooling rows, trailing edge slots, tip dust holes
+    RefList holes;
+    auto hole = [&](gp_Pnt2d inside, gp_Vec2d out, double z0, double radialTilt, int count, double step,
+                    std::string const& name) {
+        out.Normalize();
+        gp_Pnt a = P(inside, z0), b(a.X() + 8 * out.X(), a.Y() + 8 * out.Y(), z0 + radialTilt * 8);
+        int h = sdf("primitives/cylinder", {a, b, R(holeRadius)}, name + " hole");
+        holes.push_back(R(sdf("transformations & patterns/linear array", {R(h), count, gp_Vec(0, 0, step)}, name)));
+    };
+    // the showerhead: three rows around the stagnation line, tilted towards the tip
+    gp_Vec2d leOut(-1.0, -camberSlope(0.0));
+    for (int row = -1; row <= 1; ++row) {
+        gp_Vec2d d = leOut.Rotated(row * 0.65);
+        hole(chordFrame(2.2, camber(2.2 / chord)), d, cavityBottom + 1.5 + 0.7 * (row + 1), 0.45, 17, 2.5,
+             "showerhead row " + std::to_string(row + 2));
+    }
+    // film rows on the pressure side and the suction side, blowing downstream at a shallow angle
+    auto filmRow = [&](double t, double side, std::string const& name) {
+        double slope = camberSlope(t), n = std::sqrt(1 + slope * slope);
+        gp_Vec2d tangent(1 / n, slope / n), normal(-slope / n, 1 / n);
+        gp_Vec2d out = normal * side * 0.55 + tangent * 0.85;
+        hole(chordFrame(t * chord, camber(t)), out, cavityBottom + 2.0, 0.0, 15, 2.9, name);
+    };
+    filmRow(0.30, -1, "pressure side film row");
+    filmRow(0.46, -1, "pressure side film row 2");
+    filmRow(0.14, 1, "suction side film row");
+
+    // trailing edge slots: the pin bank passage exits along the camber line
+    {
+        double t = 0.92;
+        gp_Pnt c = C(t, cavityBottom + 1.5);
+        int slot = sdf("primitives/box", {c, gp_Vec(7.0, 0.8, 1.3), 0.25}, "trailing edge slot");
+        slot = sdf("transformations & patterns/rotate", {R(slot), c, Z, std::atan(camberSlope(t)) * 180 / M_PI},
+                   "trailing edge slot (along the camber line)");
+        holes.push_back(R(sdf("transformations & patterns/linear array", {R(slot), 17, gp_Vec(0, 0, 2.6)},
+                              "trailing edge slots")));
+    }
+    // dust holes through the tip cap, at the ends of the serpentine
+    for (double t : {0.10, 0.61}) {
+        gp_Pnt c = C(t, 0);
+        holes.push_back(R(sdf("primitives/cylinder",
+                              {gp_Pnt(c.X(), c.Y(), cavityTop - 1), gp_Pnt(c.X(), c.Y(), span + 1), 0.55},
+                              "tip dust hole")));
+    }
+    int holesDesign = sdf("operations/union", {holes, 0.0}, "holes (chord frame)");
+    int holesBlade = follow(holesDesign, "cooling holes");
+
+    // the squealer tip: a pocket in the tip, inside a thin rim
+    int rim = sdf("operations/offset", {R(airfoilSdf), -0.9}, "inside the squealer rim");
+    int tipTop = sdf("primitives/half_space", {gp_Pnt(0, 0, span - tipPocketDepth), -Z}, "above the tip floor");
+    int pocket = sdf("operations/intersection", {RefList{R(rim), R(tipTop)}, 0.3}, "squealer pocket");
+
+    int blade = doc.addObject("SDF operations/difference",
+                              {R(body), RefList{R(coolant), R(holesBlade), R(pocket)}, 0.12},
+                              "cooled turbine blade");
+    doc.setColor(blade, metal);
+    return wall;
+}
+
 } // namespace
 
 QStringList exampleNames()
@@ -800,6 +1084,7 @@ QStringList exampleNames()
         QObject::tr("Node graph: shape history, drill and corner (docs)"),
         QObject::tr("Node graph: parametric tree"),
         QObject::tr("Airliner (fair lofted surfaces)"),
+        QObject::tr("Cooled turbine blade (BRep + SDF, rendered)"),
     };
 }
 
@@ -814,8 +1099,26 @@ std::optional<gp_Dir> exampleViewDirection(int index)
     if (index == 9) {
         return gp_Dir(-0.75, -1.0, 0.55); // the airliner from the front left, slightly from above
     }
+    if (index == 10) {
+        return gp_Dir(-0.3, -1.0, 0.35); // the blade from the pressure side
+    }
     if (index == 8) {
         return gp_Dir(1.0, -1.0, 0.35); // the tree from the side
+    }
+    return std::nullopt;
+}
+
+std::optional<RenderSettings> exampleRenderSettings(int index)
+{
+    if (index == 10) {
+        // a section through the blade (the pressure side removed) shows the cooling passages
+        RenderSettings settings;
+        settings.material = RenderSettings::Material::BrushedMetal;
+        settings.cut = true;
+        settings.cutAxis = 1;
+        settings.cutPosition = 0.52;
+        settings.cutFlip = true;
+        return settings;
     }
     return std::nullopt;
 }
@@ -834,6 +1137,7 @@ int buildExample(Document& document, int index)
     case 7: return shapeHistory(document);
     case 8: return parametricTree(document);
     case 9: return airliner(document);
+    case 10: return cooledTurbineBlade(document);
     default: return -1;
     }
 }

@@ -66,6 +66,7 @@ QColor kindColor(ObjectKind kind)
     case ObjectKind::Shape: return QColor(70, 80, 110);
     case ObjectKind::Predicate: return QColor(150, 80, 180);
     case ObjectKind::Transform: return QColor(30, 150, 160);
+    case ObjectKind::Sdf: return QColor(190, 70, 120);
     case ObjectKind::BlendCurveConnection:
     case ObjectKind::BlendSurfaceConnection: return QColor(160, 110, 60);
     default: return QColor(140, 140, 140);

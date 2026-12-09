@@ -17,6 +17,7 @@ void registerTransformOperations(OperationRegistry& registry);
 void registerNamingOperations(OperationRegistry& registry);
 void registerUtilityOperations(OperationRegistry& registry);
 void registerParamOperations(OperationRegistry& registry);
+void registerSdfOperations(OperationRegistry& registry);
 
 inline void registerAllOperations(OperationRegistry& registry)
 {
@@ -28,6 +29,7 @@ inline void registerAllOperations(OperationRegistry& registry)
     registerTransformOperations(registry);
     registerNamingOperations(registry);
     registerUtilityOperations(registry);
+    registerSdfOperations(registry);
 }
 
 /// Registers an operation with id "category/name".

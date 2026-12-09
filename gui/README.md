@@ -38,6 +38,11 @@ powershell -ExecutionPolicy Bypass -File gui\deploy.ps1
 Command line options: `--example N` loads example N (default 0), `--empty` starts with an
 empty document, `--control-nets` shows control nets, `--view-dir x,y,z` looks from a direction, `--hide-docks` shows only the 3D view, `--screenshot FILE` saves the window and
 quits, `--self-test REPORT` evaluates all operations and examples without a window.
+For the render view: `--render` shows it, `--samples N` is how many samples a screenshot waits for
+(default 64), `--render-options mode=studio|clay|xray,cut=x|y|z|off[:position[:flip]],material=0..3,sun=azimuth:elevation`
+and `--render-dir x,y,z` set it up. For checking examples: `--model-view` stays in the 3D view,
+`--show "name;name"` shows only these objects, `--print-errors` lists failed objects. The environment
+variable `GEOML_GUI_SHADER_DUMP=FILE` writes the generated ray marching shader.
 
 ## Usage
 
@@ -53,7 +58,8 @@ quits, `--self-test REPORT` evaluates all operations and examples without a wind
 * **Examples** menu: blend surface playground, `BlendSurfaceConnection`/`BlendSurface` with
   control points, blend curve playground, modeling with history and predicates, Gordon surface,
   a fan with three swept blades whose trailing edges are serrated by boolean cuts, an airliner,
-  and three node graphs (below).
+  three node graphs (below) and a cooled turbine blade (BRep + SDF, below).
+* **Render** tab (next to the 3D view): the ray marching renderer, below.
 
 ## Airliner example
 
@@ -71,6 +77,63 @@ smooth families of section curves and from revolved profiles (`revolving_shape`)
 
 The sliders *wing position (x)* and *fin size* move the wing group along the fuselage and scale
 the fin.
+
+## SDF modelling (mixed BRep and SDF)
+
+Signed distance fields (SDFs) describe a solid by the distance to its surface: negative inside,
+positive outside. Booleans with fillets, shells, lattices and patterns are cheap and never fail, which
+is what BRep modelling finds hard, while BRep keeps exact, fair surfaces. The two are mixed:
+
+* **SDF primitives:** sphere, box (rounded), cylinder, capsule, cone, torus, half-space, and the
+  triply periodic minimal surface lattices gyroid, Schwarz P and diamond (sheet or network).
+* **SDF operations:** union, intersection and difference with a smoothness (a fillet or rounding
+  of that size), offset, shell (inward, centered, outward).
+* **SDF transformations & patterns:** translate, rotate, scale, mirror copy, linear array, polar
+  array, twist.
+* **SDF conversions:** *from shape* turns any BRep shape into a distance grid: it is triangulated,
+  the unsigned distance comes from a BVH, the sign from the generalized winding number, so slightly
+  open or self-touching shells work too (a thickness > 0 turns faces into walls). Every SDF
+  operation also accepts a shape directly. *to mesh* turns an SDF into a triangulated shape (surface
+  nets) for the BRep world; the 3D view shows SDF objects this way.
+* **Utilities/make_solid (cap planar ends)** closes a loft with planar faces into a solid.
+
+## Render view (ray marching, BRep + SDF)
+
+The *Render* tab draws the visible objects with a physically based ray marcher on the GPU
+(OpenGL 3.3): SDF trees are compiled to GLSL (numbers are uniforms, so dragging a slider does not
+recompile), BRep shapes are rasterized and shadowed through a coarse distance grid. Progressive
+path tracing gives soft sun shadows, sky light with occlusion and glossy reflections in a studio
+with soft boxes; while the camera moves a fast preview is shown. Modes: *Studio* (materials: polished
+or brushed metal, ceramic, plastic), *Clay* and *X-ray* (material thickness, shows the inside).
+*Section* cuts the scene along x, y or z, with capped solids. Left mouse orbits, right or middle
+mouse pans, the wheel zooms, a double click fits; *Match 3D view* takes the camera of the 3D view,
+*Save image...* (or File > Save view as image...) saves the render.
+
+## Cooled turbine blade example
+
+![The cooled turbine blade, cut open: serpentine passages with trip strips, gyroid and pin fins](turbine_blade.png)
+
+![A section through the cooled turbine blade at mid-span](turbine_blade_section.png)
+
+A high-pressure turbine blade (in mm), modelled with both kernels:
+
+* **BRep (geoml):** the airfoil is a fair loft (`interpolate_curves`) through twisted, cambered
+  sections with a thick leading edge and a rounded trailing edge, capped into a solid
+  (*make_solid*); the platform is a box.
+* **SDF:** both are converted to distance grids and joined with a smooth union (the fillet), together
+  with a fir-tree root. The cooling structure is designed in the untwisted chord frame and then
+  follows the airfoil with *rotate* and *twist* at the blade's twist rate:
+  * a cavity (the airfoil offset inward by the wall thickness) with a three-pass serpentine between
+    a leading edge passage and a trailing edge passage, separated by ribs,
+  * a gyroid lattice in the leading edge passage,
+  * angled trip strips (turbulators) on the walls of the serpentine, limited to a band along the
+    walls by an offset of the cavity,
+  * a staggered pin fin bank in the trailing edge passage, trailing edge slots,
+  * a showerhead of three hole rows at the leading edge and film cooling rows on both sides,
+  * coolant feeds from the bottom of the root, dust holes and a squealer pocket in the tip.
+
+Sliders: wall thickness, pin fin radius, film hole radius and the platform fillet; the distance
+grids are cached, so the blade updates at once and the renderer only uploads new numbers.
 
 ## Node editor (visual programming)
 
@@ -112,7 +175,11 @@ Node-graph examples:
 * `model/`: `Document` of `ModelObject`s; each object stores the operation and arguments it
   was created with (its recipe) so edits recompute its dependents. `Operation` holds the
   operation registry and typed argument access.
-* `operations/`: wrappers that expose the geoml API as operations.
+* `operations/`: wrappers that expose the geoml API (and the SDF kernel) as operations.
+* `sdf/`: a small SDF kernel without Qt: node trees, GLSL code generation, BRep/mesh to distance
+  grid, SDF to mesh.
+* `render/`: the ray marching render engine (OpenGL 3.3 core).
 * `view/`: Qt widgets (3D viewer, object list, operation browser, parameter editor, properties,
-  node editor).
-* `controller/`: wires views and model (creating, editing, picking, presentation in the 3D view).
+  node editor, render view).
+* `controller/`: wires views and model (creating, editing, picking, presentation in the 3D view and
+  the render view).

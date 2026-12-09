@@ -1,0 +1,79 @@
+#pragma once
+// SDF modelling: distance grids. They bring BRep shapes and triangle meshes into the SDF world, and
+// SDF solids back as meshes (surface nets).
+
+#include "sdf/Sdf.h"
+
+#include <TopoDS_Shape.hxx>
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace sdf
+{
+
+struct TriangleMesh
+{
+    std::vector<V3> vertices;
+    std::vector<std::array<int, 3>> triangles; // counter-clockwise seen from outside
+    std::vector<V3> normals;                   // per vertex, optional
+
+    Box3 bounds() const;
+    bool empty() const { return triangles.empty(); }
+};
+
+/// Distances sampled on a regular grid; trilinear in between, and outside the grid the distance to the grid
+/// box plus the value at the nearest point of the box (a lower bound, good enough for ray marching).
+class Grid
+{
+public:
+    Grid(int nx, int ny, int nz, V3 origin, double spacing);
+
+    int nx() const { return m_n[0]; }
+    int ny() const { return m_n[1]; }
+    int nz() const { return m_n[2]; }
+    double spacing() const { return m_h; }
+    V3 origin() const { return m_origin; }
+    /// The box spanned by the grid points.
+    Box3 box() const;
+    /// The box of the solid the grid describes.
+    Box3 solidBounds() const { return m_solid; }
+    void setSolidBounds(Box3 const& b) { m_solid = b; }
+
+    size_t index(int i, int j, int k) const { return (size_t(k) * m_n[1] + j) * m_n[0] + i; }
+    float at(int i, int j, int k) const { return m_values[index(i, j, k)]; }
+    std::vector<float>& values() { return m_values; }
+    std::vector<float> const& values() const { return m_values; }
+
+    double eval(V3 const& p) const;
+    size_t memoryBytes() const { return m_values.size() * sizeof(float); }
+
+private:
+    int m_n[3];
+    V3 m_origin;
+    double m_h;
+    Box3 m_solid;
+    std::vector<float> m_values;
+};
+
+/// The distance grid of a triangle mesh, with `resolution` cells along its longest side.
+/// thickness == 0: the signed distance of the solid the mesh bounds. The sign comes from the generalized
+/// winding number, so the mesh may have small gaps (e.g. between separately meshed faces).
+/// thickness > 0: a wall of that thickness centered on the surface (for open surfaces).
+GridPtr gridFromMesh(TriangleMesh const& mesh, int resolution, double thickness = 0);
+
+/// The triangles of the faces of a shape, meshed with the given deflection if needed. Faces keep their
+/// orientation, so the triangles of a solid face outward. With normals = true, also the vertex normals.
+TriangleMesh triangulate(TopoDS_Shape const& shape, double deflection, bool normals = false);
+
+/// gridFromMesh(triangulate(shape)) with a cache: converting the same shape with the same settings again is free.
+GridPtr gridFromShape(TopoDS_Shape const& shape, int resolution, double thickness = 0);
+
+/// A triangle mesh of the surface of an SDF solid inside a box (surface nets), with vertex normals.
+TriangleMesh meshNode(Node const& node, Box3 const& box, int resolution);
+
+/// A shape with one face that has only a triangulation, e.g. to display a mesh or to write it as STL.
+TopoDS_Shape meshToShape(TriangleMesh const& mesh);
+
+} // namespace sdf

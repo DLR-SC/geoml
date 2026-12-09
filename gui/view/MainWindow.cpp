@@ -7,6 +7,7 @@
 #include "view/OperationBrowser.h"
 #include "view/ParameterEditor.h"
 #include "view/PropertiesView.h"
+#include "view/RenderView.h"
 
 #include <QAction>
 #include <QApplication>
@@ -19,6 +20,7 @@
 #include <QPlainTextEdit>
 #include <QSignalBlocker>
 #include <QStatusBar>
+#include <QTabWidget>
 #include <QTableView>
 #include <QTime>
 #include <QTimer>
@@ -35,8 +37,19 @@ MainWindow::MainWindow(Document const& document, QStringList const& exampleNames
     resize(1600, 1000);
     setDockNestingEnabled(true);
 
-    m_viewer = new OccViewer(this);
-    setCentralWidget(m_viewer);
+    // center: the OpenCASCADE view for modeling, the ray marching view for mixed BRep / SDF rendering
+    m_views = new QTabWidget(this);
+    m_views->setDocumentMode(true);
+    m_viewer = new OccViewer(m_views);
+    m_renderView = new RenderView(m_views);
+    m_views->addTab(m_viewer, tr("3D view (OpenCASCADE)"));
+    m_views->addTab(m_renderView, tr("Render (ray marching, BRep + SDF)"));
+    setCentralWidget(m_views);
+    connect(m_views, &QTabWidget::currentChanged, this, [this](int index) {
+        if (index == 1) {
+            emit renderViewShown();
+        }
+    });
 
     // left: operations and objects
     m_browser = new OperationBrowser(document.registry(), this);
@@ -235,6 +248,16 @@ void MainWindow::keyPressEvent(QKeyEvent* event)
         return;
     }
     QMainWindow::keyPressEvent(event);
+}
+
+void MainWindow::showRenderView(bool on)
+{
+    m_views->setCurrentIndex(on ? 1 : 0);
+}
+
+bool MainWindow::isRenderViewShown() const
+{
+    return m_views->currentIndex() == 1;
 }
 
 } // namespace gui

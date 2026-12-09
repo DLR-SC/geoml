@@ -10,6 +10,7 @@
 class QAction;
 class QPlainTextEdit;
 class QTableView;
+class QTabWidget;
 
 namespace gui
 {
@@ -22,6 +23,7 @@ class ParameterEditor;
 class PropertiesView;
 
 class NodeEditor;
+class RenderView;
 
 class MainWindow : public QMainWindow
 {
@@ -37,6 +39,11 @@ public:
     ParameterEditor* parameterEditor() const { return m_editor; }
     PropertiesView* propertiesView() const { return m_properties; }
     NodeEditor* nodeEditor() const { return m_nodeEditor; }
+    RenderView* renderView() const { return m_renderView; }
+
+    /// Shows the ray marching render view (true) or the OpenCASCADE 3D view (false).
+    void showRenderView(bool on);
+    bool isRenderViewShown() const;
 
     void log(QString const& text, bool isError = false);
     void showHint(QString const& text);
@@ -57,6 +64,7 @@ signals:
     void edgesToggled(bool on);
     void cancelRequested();
     void objectSelected(int id);
+    void renderViewShown();
 
 protected:
     void keyPressEvent(QKeyEvent* event) override;
@@ -72,6 +80,8 @@ private:
     ParameterEditor* m_editor;
     PropertiesView* m_properties;
     NodeEditor* m_nodeEditor;
+    RenderView* m_renderView;
+    QTabWidget* m_views;
     int m_restoreSelection = -1;
     bool m_resetting = false;
     QPlainTextEdit* m_log;

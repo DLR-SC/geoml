@@ -3,6 +3,7 @@
 // (its recipe), so it can be recomputed whenever an argument or an input object changes.
 
 #include "model/Value.h"
+#include "sdf/Sdf.h"
 
 #include <geoml/curves/BlendCurve.h>
 #include <geoml/naming_choosing/Shape.h>
@@ -36,15 +37,16 @@ enum class ObjectKind
     BlendCurveConnection,
     BlendSurfaceConnection,
     Scalar,
-    Number
+    Number,
+    Sdf
 };
 
 /// The result of an operation. Query results (booleans, counts, ...) are kept as text; numbers that can be
-/// wired into numeric parameters (sliders, math) are doubles.
+/// wired into numeric parameters (sliders, math) are doubles; SDF solids are node trees.
 using Payload = std::variant<std::monostate, geoml::Shape, Handle(Geom_Curve), Handle(Geom_Surface), gp_Pnt, gp_Vec,
                              PointList, PointGrid, std::shared_ptr<geoml::Transform>,
                              std::shared_ptr<geoml::ShapePredicate>, std::shared_ptr<geoml::BlendCurveConnection>,
-                             std::shared_ptr<geoml::BlendSurfaceConnection>, std::string, double>;
+                             std::shared_ptr<geoml::BlendSurfaceConnection>, std::string, double, sdf::NodePtr>;
 
 ObjectKind kindOf(Payload const& payload);
 std::string kindName(ObjectKind kind);
