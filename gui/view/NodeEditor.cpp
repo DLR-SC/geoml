@@ -49,6 +49,7 @@ constexpr double widgetRowHeight = 28.0;
 constexpr double portRadius = 5.5;
 constexpr double columnGap = 60.0;
 constexpr double nodeGap = 18.0;
+constexpr double maxColumnHeight = 1300.0;
 
 // colors of the data that flows through ports and wires
 QColor kindColor(ObjectKind kind)
@@ -1201,6 +1202,7 @@ void NodeEditor::arrange()
     }
 
     std::map<int, double> center; // vertical centers of placed nodes
+    double x = 0;
     for (int c = 0; c < columns; ++c) {
         std::vector<std::pair<double, int>> order; // (key, id)
         for (int row = 0; row < m_document.count(); ++row) {
@@ -1223,9 +1225,11 @@ void NodeEditor::arrange()
         std::stable_sort(order.begin(), order.end(),
                          [](auto const& a, auto const& b) { return a.first < b.first; });
 
-        // stack the column, keeping each node near its inputs where there is room
+        // stack the column, keeping each node near its inputs where there is room; a column that gets too
+        // tall (e.g. many section curves of one loft) wraps into several sub-columns
         bool first = true;
-        double next = 0;
+        double next = 0, startTop = 0;
+        int sub = 0;
         for (auto const& [key, id] : order) {
             NodeItem* n = node(id);
             if (!n) {
@@ -1234,12 +1238,20 @@ void NodeEditor::arrange()
             bool hasInputs = key < 999.0 * m_document.count() || c > 0;
             double wanted = (c > 0 && hasInputs) ? key - n->height() / 2 : next;
             double top = first ? wanted : std::max(next, wanted);
+            if (first) {
+                startTop = top;
+            }
+            else if (top + n->height() > startTop + maxColumnHeight) {
+                ++sub;
+                top = startTop;
+            }
             first = false;
-            n->setPos(c * (nodeWidth + columnGap), top);
+            n->setPos(x + sub * (nodeWidth + columnGap), top);
             center[id] = top + n->height() / 2;
             next = top + n->height() + nodeGap;
             emit nodeMoved(id, n->pos().x(), n->pos().y());
         }
+        x += (sub + 1) * (nodeWidth + columnGap);
     }
 }
 

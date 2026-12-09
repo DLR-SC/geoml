@@ -36,7 +36,7 @@ powershell -ExecutionPolicy Bypass -File gui\deploy.ps1
 ```
 
 Command line options: `--example N` loads example N (default 0), `--empty` starts with an
-empty document, `--control-nets` shows control nets, `--view-dir x,y,z` looks from a direction, `--screenshot FILE` saves the window and
+empty document, `--control-nets` shows control nets, `--view-dir x,y,z` looks from a direction, `--hide-docks` shows only the 3D view, `--screenshot FILE` saves the window and
 quits, `--self-test REPORT` evaluates all operations and examples without a window.
 
 ## Usage
@@ -52,8 +52,25 @@ quits, `--self-test REPORT` evaluates all operations and examples without a wind
 * **View** menu: fit, projections, control nets (C) and face edges.
 * **Examples** menu: blend surface playground, `BlendSurfaceConnection`/`BlendSurface` with
   control points, blend curve playground, modeling with history and predicates, Gordon surface,
-  a fan with three swept blades whose trailing edges are serrated by boolean cuts, and three
-  node graphs (below).
+  a fan with three swept blades whose trailing edges are serrated by boolean cuts, an airliner,
+  and three node graphs (below).
+
+## Airliner example
+
+![The airliner example](airliner.png)
+
+An airliner of about A320 size (in metres), built only from fair lofts (`interpolate_curves`) through
+smooth families of section curves and from revolved profiles (`revolving_shape`):
+
+* fuselage: superelliptic sections with a drooping, blunt nose and an upswept tail cone,
+* wing: NACA-like sections with decreasing thickness and camber, washout, an unswept inner
+  trailing edge (Yehudi) blended smoothly into the outer wing, and a winglet that bends up on an arc
+  with increasing sweep,
+* horizontal tail with dihedral, a fin with a dorsal fillet,
+* nacelles with spinner and exhaust cone, and pylons; the left side is a mirror of the right.
+
+The sliders *wing position (x)* and *fin size* move the wing group along the fuselage and scale
+the fin.
 
 ## Node editor (visual programming)
 

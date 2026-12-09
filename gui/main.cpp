@@ -17,6 +17,7 @@
 #include <geoml/geoml.h>
 
 #include <QApplication>
+#include <QDockWidget>
 #include <QGraphicsView>
 #include <QMouseEvent>
 #include <QFile>
@@ -407,6 +408,13 @@ int main(int argc, char* argv[])
     }
     if (args.contains("--control-nets")) {
         controller.setControlNetsVisible(true);
+    }
+
+    // --hide-docks: only the 3D view (for pictures)
+    if (args.contains("--hide-docks")) {
+        for (auto dock : window.findChildren<QDockWidget*>()) {
+            dock->hide();
+        }
     }
 
     // --view-dir x,y,z: look at the scene from this direction (towards the origin)

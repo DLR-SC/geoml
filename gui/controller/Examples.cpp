@@ -7,6 +7,7 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <stdexcept>
@@ -464,6 +465,326 @@ int parametricTree(Document& doc)
     return angle;
 }
 
+// ---- an airliner: fair lofts through smooth families of sections
+
+// a section of a lifting surface: leading edge point, chord, thickness and camber ratios, twist (pitch, nose up)
+// and bank angle (0: section in the x-z plane as in a wing, 90: in the x-y plane as in a fin)
+struct LiftingSection
+{
+    gp_Pnt leadingEdge;
+    double chord;
+    double thickness;
+    double camber;
+    double twistDeg;
+    double bankDeg;
+};
+
+// a NACA 4-digit-like profile with a closed trailing edge, from the trailing edge over the upper side to the
+// leading edge and back over the lower side; cosine spacing clusters the points at the nose
+PointList airfoilPoints(LiftingSection const& s, int perSide = 14)
+{
+    double tau = s.twistDeg * M_PI / 180.0, phi = s.bankDeg * M_PI / 180.0;
+    gp_Vec chordDir(std::cos(tau), 0, -std::sin(tau));
+    gp_Vec upDir(std::sin(tau), 0, std::cos(tau));
+    auto bank = [phi](gp_Vec const& v) {
+        return gp_Vec(v.X(), v.Y() * std::cos(phi) - v.Z() * std::sin(phi), v.Y() * std::sin(phi) + v.Z() * std::cos(phi));
+    };
+    chordDir = bank(chordDir);
+    upDir = bank(upDir);
+
+    auto thickness = [&](double x) {
+        return 5.0 * s.thickness *
+               (0.2969 * std::sqrt(x) - 0.1260 * x - 0.3516 * x * x + 0.2843 * x * x * x - 0.1036 * x * x * x * x);
+    };
+    auto camber = [&](double x) {
+        double m = s.camber, p = 0.4;
+        return x < p ? m / (p * p) * (2 * p * x - x * x) : m / ((1 - p) * (1 - p)) * (1 - 2 * p + 2 * p * x - x * x);
+    };
+    PointList points;
+    auto add = [&](double x, double y) { points.push_back(s.leadingEdge.Translated(chordDir * (x * s.chord) + upDir * (y * s.chord))); };
+    for (int i = 0; i <= perSide; ++i) { // upper side, trailing edge to leading edge
+        double x = 0.5 * (1 + std::cos(M_PI * i / perSide));
+        add(x, camber(x) + thickness(x));
+    }
+    for (int i = perSide - 1; i >= 0; --i) { // lower side, leading edge to trailing edge
+        double x = 0.5 * (1 + std::cos(M_PI * i / perSide));
+        add(x, camber(x) - thickness(x));
+    }
+    points.back() = points.front(); // a sharp, closed trailing edge
+    return points;
+}
+
+// lofts a surface through section curves; the section curves are hidden
+int loft(Document& doc, std::string const& name, std::vector<PointList> const& sections, int degree = 3,
+         bool closedSections = false)
+{
+    RefList curves;
+    for (size_t i = 0; i < sections.size(); ++i) {
+        int c = doc.addObject("Curves/interpolate_points_to_b_spline_curve",
+                              {sections[i], 3, closedSections, RealList{}}, name + " section " + std::to_string(i + 1));
+        doc.setVisible(c, false);
+        curves.push_back(ObjectRef{c});
+    }
+    return doc.addObject("Surfaces/interpolate_curves", {curves, degree, false}, name);
+}
+
+int liftingSurface(Document& doc, std::string const& name, std::vector<LiftingSection> const& sections, int degree = 3)
+{
+    std::vector<PointList> points;
+    for (auto const& s : sections) {
+        points.push_back(airfoilPoints(s));
+    }
+    return loft(doc, name, points, degree);
+}
+
+double smoothRamp(double u, double width)
+{
+    return 0.5 * (u + std::sqrt(u * u + width * width)) - 0.5 * width;
+}
+
+double smoothStep(double t)
+{
+    t = std::clamp(t, 0.0, 1.0);
+    return t * t * (3 - 2 * t);
+}
+
+// fuselage: elliptic sections with a drooping, blunt nose and an upswept tail cone
+constexpr double fuselageRadius = 2.0;
+constexpr double noseLength = 6.5;
+constexpr double tailStart = 23.5;
+constexpr double fuselageLength = 37.6;
+
+PointList fuselageSection(double x, int n = 28)
+{
+    double R = fuselageRadius;
+    double w, zt, zb;
+    if (x <= noseLength) {
+        double s = x / noseLength;
+        double f = std::sqrt(1 - (1 - s) * (1 - s)); // an elliptic nose
+        double tip = -0.55;
+        double fTop = std::pow(f, 1.25); // the cockpit side is longer: a more pointed upper nose
+        w = R * f;
+        zt = tip + (R - tip) * fTop;
+        zb = tip - (R + tip) * f;
+    }
+    else if (x <= tailStart) {
+        w = R, zt = R, zb = -R;
+    }
+    else {
+        double t = (x - tailStart) / (fuselageLength - tailStart);
+        w = R * (1 - 0.86 * std::pow(t, 1.6));
+        zt = R - (R - 1.55) * std::pow(t, 2.2);
+        zb = -R + 3.05 * std::pow(t, 1.35);
+    }
+    double zc = 0.5 * (zt + zb), h = 0.5 * (zt - zb);
+    PointList points;
+    for (int k = 0; k <= n; ++k) {
+        double a = M_PI + 2 * M_PI * k / n; // start at the bottom: the seam of the closed sections is underneath
+        // slightly flattened sides (superellipse) look like a pressurized cabin with a floor
+        double c = std::cos(a), sn = std::sin(a);
+        double e = 2.3;
+        double sc = std::copysign(std::pow(std::abs(c), 2.0 / e), c);
+        double ss = std::copysign(std::pow(std::abs(sn), 2.0 / e), sn);
+        points.push_back(gp_Pnt(x, w * ss, zc + h * sc));
+    }
+    points.back() = points.front();
+    return points;
+}
+
+// the main wing with a Yehudi (unswept inner trailing edge), washout and a blended winglet
+std::vector<LiftingSection> wingSections()
+{
+    double x0 = 13.0, y0 = 0.9, z0 = -1.25;
+    double sweep0 = 27.0, dihedral = 5.0;
+    double s1 = 16.4;                     // end of the straight wing along the span line
+    double arcRadius = 1.0, phi1 = 78.0;  // the winglet bends up on an arc
+    double arcLength = arcRadius * (phi1 - dihedral) * M_PI / 180.0;
+    double sEnd = s1 + arcLength + 1.5;
+
+    auto mainChord = [&](double s) {
+        double xle = x0 + std::tan(sweep0 * M_PI / 180) * s;
+        double xte = x0 + 7.0 + 0.0875 * s + 0.157 * smoothRamp(s - 6.3, 1.5);
+        return xte - xle;
+    };
+    double c1 = mainChord(s1);
+    double dc1 = (mainChord(s1 + 1e-4) - mainChord(s1 - 1e-4)) / 2e-4;
+    double L = sEnd - s1;
+    double a = (0.62 - c1 - dc1 * L) / (L * L);
+
+    std::vector<double> stations = {0.0, 1.3, 2.8, 4.4, 6.0, 7.7, 9.5, 11.3, 13.1, 14.8, s1};
+    for (double f : {0.25, 0.5, 0.75, 1.0}) {
+        stations.push_back(s1 + f * arcLength);
+    }
+    for (double f : {0.5, 1.0, 1.5}) {
+        stations.push_back(s1 + arcLength + f);
+    }
+
+    std::vector<LiftingSection> sections;
+    for (double s : stations) {
+        // span line in the y-z plane: straight with dihedral, then an arc up into the winglet
+        double phi, y, z;
+        double d0 = dihedral * M_PI / 180;
+        if (s <= s1) {
+            phi = dihedral;
+            y = y0 + s * std::cos(d0);
+            z = z0 + s * std::sin(d0);
+        }
+        else {
+            double ya = y0 + s1 * std::cos(d0), za = z0 + s1 * std::sin(d0);
+            double cy = ya - arcRadius * std::sin(d0), cz = za + arcRadius * std::cos(d0);
+            double arc = std::min(s - s1, arcLength);
+            double p = d0 + arc / arcRadius;
+            y = cy + arcRadius * std::sin(p);
+            z = cz - arcRadius * std::cos(p);
+            phi = p * 180 / M_PI;
+            if (s - s1 > arcLength) {
+                y += (s - s1 - arcLength) * std::cos(p);
+                z += (s - s1 - arcLength) * std::sin(p);
+            }
+        }
+        // leading edge: the sweep grows in the winglet (integrated in small steps)
+        double xle = x0;
+        int steps = 200;
+        for (int i = 0; i < steps; ++i) {
+            double si = (i + 0.5) * s / steps;
+            double sweep = sweep0 + 20.0 * smoothStep((si - s1) / L);
+            xle += std::tan(sweep * M_PI / 180) * s / steps;
+        }
+        double chord = s <= s1 ? mainChord(s) : c1 + dc1 * (s - s1) + a * (s - s1) * (s - s1);
+        double eta = std::min(s / s1, 1.0);
+        double w = s <= s1 ? 0.0 : (s - s1) / L;
+        double thickness = 0.155 - 0.045 * eta - 0.02 * w;
+        double camber = 0.022 - 0.008 * eta - 0.012 * w;
+        double twist = 2.5 - 5.0 * eta;
+        sections.push_back({gp_Pnt(xle, y, z), chord, thickness, camber, twist, phi});
+    }
+    return sections;
+}
+
+std::vector<LiftingSection> horizontalTailSections()
+{
+    std::vector<LiftingSection> sections;
+    for (int i = 0; i <= 6; ++i) {
+        double s = 6.2 * i / 6.0;
+        double d = 6.0 * M_PI / 180;
+        double chord = 3.7 - (3.7 - 1.25) * s / 6.2;
+        sections.push_back({gp_Pnt(32.0 + std::tan(32 * M_PI / 180) * s, 0.3 + s * std::cos(d), 0.75 + s * std::sin(d)),
+                            chord, 0.10, 0.0, 0.0, 6.0});
+    }
+    return sections;
+}
+
+std::vector<LiftingSection> verticalTailSections()
+{
+    std::vector<LiftingSection> sections;
+    for (double s : {0.0, 0.4, 0.9, 1.5, 2.3, 3.2, 4.2, 5.3, 6.5}) {
+        // a dorsal fillet: the leading edge reaches forward at the root
+        double dorsal = 2.2 * std::exp(-s / 0.75);
+        double xle = 28.8 + std::tan(40 * M_PI / 180) * s - dorsal;
+        double xte = 34.8 + std::tan(21 * M_PI / 180) * s - 0.15 * dorsal;
+        sections.push_back({gp_Pnt(xle, 0, 1.0 + s), xte - xle, 0.11, 0.0, 0.0, 90.0});
+    }
+    return sections;
+}
+
+// a profile in the plane through the engine axis, as (axial, radial) pairs, as a curve in 3D
+PointList revolveProfile(gp_Pnt const& front, std::vector<std::pair<double, double>> const& ar)
+{
+    PointList points;
+    for (auto const& [a, r] : ar) {
+        points.push_back(gp_Pnt(front.X() + a, front.Y(), front.Z() + r));
+    }
+    return points;
+}
+
+int airliner(Document& doc)
+{
+    Color white{0.93, 0.94, 0.96}, grey{0.72, 0.75, 0.79}, blue{0.10, 0.25, 0.55}, dark{0.25, 0.27, 0.30};
+
+    // parameters
+    int wingShift = doc.addObject("Params/Number slider", {0.0, -3.0, 3.0}, "wing position (x)");
+    int finScale = doc.addObject("Params/Number slider", {1.0, 0.7, 1.3}, "fin size");
+
+    // fuselage
+    std::vector<PointList> stations;
+    for (double x : {0.002, 0.08, 0.3, 0.65, 1.15, 1.9, 2.8, 3.9, 5.2, 6.5, 10.0, 15.0, 20.0, 23.5, 26.0, 28.5, 31.0,
+                     33.5, 35.8, 37.6}) {
+        stations.push_back(fuselageSection(x));
+    }
+    int fuselage = loft(doc, "fuselage", stations, 3, true);
+    doc.setColor(fuselage, white);
+
+    // wing group (right side): wing, pylon, nacelle, exhaust cone, spinner
+    int wing = liftingSurface(doc, "wing", wingSections());
+    doc.setColor(wing, grey);
+
+    gp_Pnt engine(11.3, 5.9, -2.4);
+    int nacelleProfile = doc.addObject(
+        "Curves/interpolate_points_to_b_spline_curve",
+        {revolveProfile(engine, {{4.8, 0.66}, {4.2, 0.82}, {3.4, 0.98}, {2.4, 1.06}, {1.4, 1.07}, {0.6, 1.01},
+                                 {0.18, 0.91}, {0.0, 0.8}, {0.14, 0.70}, {0.6, 0.68}, {1.5, 0.70}, {2.7, 0.70},
+                                 {3.8, 0.67}, {4.8, 0.66}}),
+         3, false, RealList{}},
+        "nacelle profile");
+    int nacelle = doc.addObject("Surfaces/revolving_shape", {R(nacelleProfile), engine, gp_Vec(1, 0, 0), 2 * M_PI},
+                                "nacelle");
+    doc.setColor(nacelle, blue);
+    int coneProfile = doc.addObject(
+        "Curves/interpolate_points_to_b_spline_curve",
+        {revolveProfile(engine, {{4.0, 0.52}, {4.8, 0.46}, {5.5, 0.30}, {6.0, 0.0}}), 3, false, RealList{}},
+        "exhaust cone profile");
+    int cone = doc.addObject("Surfaces/revolving_shape", {R(coneProfile), engine, gp_Vec(1, 0, 0), 2 * M_PI},
+                             "exhaust cone");
+    doc.setColor(cone, dark);
+    int spinnerProfile = doc.addObject(
+        "Curves/interpolate_points_to_b_spline_curve",
+        {revolveProfile(engine, {{0.45, 0.0}, {0.62, 0.3}, {0.95, 0.52}, {1.4, 0.62}, {1.8, 0.64}}), 3, false,
+         RealList{}},
+        "spinner profile");
+    int spinner = doc.addObject("Surfaces/revolving_shape", {R(spinnerProfile), engine, gp_Vec(1, 0, 0), 2 * M_PI},
+                                "spinner");
+    doc.setColor(spinner, dark);
+
+    std::vector<LiftingSection> pylon;
+    for (double t : {0.0, 0.5, 1.0}) {
+        double z = -1.55 + 0.75 * t;
+        double xle = engine.X() + 1.2 + 3.4 * t * t;
+        double xte = engine.X() + 5.0 + 0.4 * t;
+        pylon.push_back({gp_Pnt(xle, engine.Y(), z), xte - xle, 0.12, 0.0, 0.0, 90.0});
+    }
+    int pylonSurface = liftingSurface(doc, "pylon", pylon, 2);
+    doc.setColor(pylonSurface, grey);
+
+    // move the wing group along the fuselage, then mirror it to the left side
+    int mirror = doc.addObject("Transformations/Transform (mirror)", {gp_Pnt(0, 0, 0), gp_Vec(0, 1, 0)}, "mirror y");
+    for (int part : {wing, pylonSurface, nacelle, cone, spinner}) {
+        std::string name = doc.object(part)->name;
+        Color color = doc.object(part)->color;
+        int moved = doc.addObject("Transformations/translate (shape)", {R(part), gp_Vec(1, 0, 0), R(wingShift)},
+                                  name + " (right)");
+        doc.setColor(moved, color);
+        int left = doc.addObject("Transformations/apply to shape", {R(mirror), R(moved)}, name + " (left)");
+        doc.setColor(left, color);
+        doc.setVisible(moved, true);
+    }
+
+    // tail
+    int stabilizer = liftingSurface(doc, "horizontal tail", horizontalTailSections());
+    doc.setColor(stabilizer, grey);
+    int stabilizerLeft = doc.addObject("Transformations/apply to shape", {R(mirror), R(stabilizer)},
+                                       "horizontal tail (left)");
+    doc.setColor(stabilizerLeft, grey);
+    doc.setVisible(stabilizer, true);
+
+    int fin = liftingSurface(doc, "vertical tail", verticalTailSections());
+    int finScaling = doc.addObject("Transformations/Transform (scaling)", {gp_Pnt(34.8, 0, 1.0), R(finScale)},
+                                   "fin scaling");
+    int scaledFin = doc.addObject("Transformations/apply to shape", {R(finScaling), R(fin)}, "fin");
+    doc.setVisible(fin, false);
+    doc.setColor(scaledFin, blue);
+    return wingShift;
+}
+
 } // namespace
 
 QStringList exampleNames()
@@ -478,6 +799,7 @@ QStringList exampleNames()
         QObject::tr("Node graph: selection cases with history predicates (docs)"),
         QObject::tr("Node graph: shape history, drill and corner (docs)"),
         QObject::tr("Node graph: parametric tree"),
+        QObject::tr("Airliner (fair lofted surfaces)"),
     };
 }
 
@@ -488,6 +810,9 @@ std::optional<gp_Dir> exampleViewDirection(int index)
     }
     if (index == 6) {
         return gp_Dir(0.45, -1.0, 0.75); // the front face with the notch or the rounded edge X
+    }
+    if (index == 9) {
+        return gp_Dir(-0.75, -1.0, 0.55); // the airliner from the front left, slightly from above
     }
     if (index == 8) {
         return gp_Dir(1.0, -1.0, 0.35); // the tree from the side
@@ -508,6 +833,7 @@ int buildExample(Document& document, int index)
     case 6: return selectionCases(document);
     case 7: return shapeHistory(document);
     case 8: return parametricTree(document);
+    case 9: return airliner(document);
     default: return -1;
     }
 }
