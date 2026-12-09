@@ -11,18 +11,23 @@
 #include "model/Document.h"
 #include "operations/Operations.h"
 #include "view/MainWindow.h"
+#include "view/NodeEditor.h"
 #include "view/OccViewer.h"
 
 #include <geoml/geoml.h>
 
 #include <QApplication>
+#include <QGraphicsView>
+#include <QMouseEvent>
 #include <QFile>
 #include <QImage>
 #include <QPainter>
 #include <QPixmap>
 #include <QTextStream>
 
+#include <BRepGProp.hxx>
 #include <BRep_Tool.hxx>
+#include <GProp_GProps.hxx>
 #include <TopoDS.hxx>
 #include <TopExp_Explorer.hxx>
 #include <QStringList>
@@ -95,6 +100,8 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
         ObjectRef curveA = curveThrough({gp_Pnt(0, 0, 0), gp_Pnt(1, 0, 0), gp_Pnt(2, 1, 0)});
         ObjectRef curveB = curveThrough({gp_Pnt(4, 3, 0), gp_Pnt(5, 4, 0), gp_Pnt(6, 4, 0)});
         ObjectRef box{fx.addObject("Primitives/create_box", {2.0, 1.0, 1.0})};
+        RefList pointRefs{ObjectRef{fx.addObject("Params/Point XYZ", {0.0, 0.0, 0.0})},
+                          ObjectRef{fx.addObject("Params/Point XYZ", {1.0, 2.0, 3.0})}};
         ObjectRef cylinder{fx.addObject("Primitives/create_cylinder", {0.3, 2.0})};
         ObjectRef boxEdge{box.objectId, TopAbs_EDGE, 1};
         ObjectRef boxFace{box.objectId, TopAbs_FACE, 1};
@@ -116,12 +123,14 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
             std::string const& cat = spec.category;
             bool curveBlend = spec.name.find("urve") != std::string::npos;
             if (p.type == gui::ParamType::RefList) {
+                if (n == "points") return pointRefs;
                 return n == "vcurves" ? vcurves : ucurves;
             }
             if (cat == "Transformations" && (n == "transform" || n == "trans" || n == "a" || n == "b" || n == "other")) {
                 return transform;
             }
-            if (n == "predicate" || n == "criterion" || n == "l" || n == "r" || n == "pred") return predicate;
+            if (n == "predicate" || n == "criterion" || n == "l" || n == "r" || n == "pred" ||
+                n == "selection_1" || n == "selection_2") return predicate;
             if (n == "start" || n == "start_edge") return curveBlend ? (n == "start" ? curveConnA : curveA) : (n == "start" ? surfConnA : lowerEdge);
             if (n == "end" || n == "end_edge") return curveBlend ? (n == "end" ? curveConnB : curveB) : (n == "end" ? surfConnB : upperEdge);
             if (n == "start_face") return ObjectRef{lower};
@@ -208,6 +217,156 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
     auto blendShapeBefore = ex.object(blend)->shape->shape().TShape();
     ex.setArguments(ex.at(0).id, sectionArgs);
     check(ex.object(blend)->shape->shape().TShape() != blendShapeBefore, "editing a section curve recomputes the blend");
+
+    // ---- visual programming: wires, sliders, reordering and the node editor
+    {
+        using gui::ObjectRef;
+        gui::Document g(registry);
+        auto cylinderVolume = [&](int id) {
+            GProp_GProps props;
+            BRepGProp::VolumeProperties(g.object(id)->shape->shape(), props);
+            return props.Mass();
+        };
+        int slider = g.addObject("Primitives/create_box", {1.0, 1.0, 1.0}, "a box");
+        slider = g.addObject("Params/Number slider", {0.5, 0.1, 2.0}, "radius");
+        int cylinder = g.addObject("Primitives/create_cylinder", {ObjectRef{slider}, 1.0}, "cylinder");
+        double before = cylinderVolume(cylinder);
+        g.setArguments(slider, {1.0, 0.1, 2.0});
+        check(g.object(cylinder)->ok() && std::abs(cylinderVolume(cylinder) - 4 * before) < 1e-6,
+              "a slider wired into a radius recomputes the cylinder");
+        g.setArguments(slider, {5.0, 0.1, 2.0});
+        check(std::get<double>(g.object(slider)->result) == 2.0, "a number slider clamps to its range");
+
+        // wiring into an older object reorders the document
+        int older = g.addObject("Primitives/create_box", {1.0, 1.0, 1.0}, "older box");
+        int number = g.addObject("Params/Number slider", {3.0, 0.0, 10.0}, "dx");
+        std::string error = g.connect(older, 0, number);
+        check(error.empty() && g.rowOf(number) < g.rowOf(older) && g.dependents(number).count(older),
+              QString("connecting a newer slider into an older box reorders them (%1)").arg(error.c_str()));
+
+        int sum = g.addObject("Math/a + b", {1.0, 2.0}, "sum");
+        int product = g.addObject("Math/a * b", {ObjectRef{sum}, 2.0}, "product");
+        check(std::get<double>(g.object(product)->result) == 6.0, "math nodes compute (1 + 2) * 2 = 6");
+        check(!g.connect(sum, 0, product).empty(), "a connection that would create a cycle is refused");
+        check(!g.connect(cylinder, 0, older).empty(), "a shape cannot be wired into a number");
+        check(g.connect(cylinder, 0, product).empty() && g.object(cylinder)->ok(), "rewiring the radius to a math node");
+        g.disconnect(cylinder, 0);
+        check(std::holds_alternative<double>(g.object(cylinder)->arguments[0]),
+              "disconnecting a number gives it its default value back");
+
+        int union_ = g.addObject("Boolean operations/boolean_union", {ObjectRef{}, ObjectRef{}}, "union");
+        check(!g.object(union_)->ok(), "a new node without inputs waits for them");
+        check(g.connect(union_, 0, older).empty() && g.connect(union_, 1, cylinder).empty() && g.object(union_)->ok(),
+              "wiring two shapes into a boolean union");
+
+        // the node editor shows one node per object and one wire per reference
+        gui::NodeEditor editor(g);
+        int wires = 0;
+        for (int row = 0; row < g.count(); ++row) {
+            for (auto const& a : g.at(row).arguments) {
+                wires += static_cast<int>(gui::Document::sources(a).size());
+            }
+        }
+        check(editor.nodeCount() == g.count() && editor.wireCount() == wires,
+              QString("node editor: %1 nodes, %2 wires").arg(editor.nodeCount()).arg(editor.wireCount()));
+        g.disconnect(union_, 1);
+        check(editor.wireCount() == wires - 1, "node editor: disconnecting removes the wire");
+        g.removeObject(older);
+        check(editor.nodeCount() == g.count(), "node editor: removing objects removes their nodes");
+
+        // wiring with the mouse: drag from the slider's output to the cylinder's radius, then drag it away again
+        {
+            gui::Document m(registry);
+            int s = m.addObject("Params/Number slider", {0.7, 0.1, 2.0}, "slider");
+            int c = m.addObject("Primitives/create_cylinder", {0.3, 1.0}, "cylinder");
+            gui::NodeEditor nodes(m);
+            QObject::connect(&nodes, &gui::NodeEditor::connectRequested, [&](int t, int p, int src) { m.connect(t, p, src); });
+            QObject::connect(&nodes, &gui::NodeEditor::disconnectRequested,
+                             [&](int t, int p, int src) { m.disconnect(t, p, src); });
+            nodes.setAttribute(Qt::WA_DontShowOnScreen);
+            nodes.resize(1200, 700);
+            nodes.show();
+            nodes.arrange();
+            nodes.fitAll();
+            auto view = nodes.findChild<QGraphicsView*>();
+            auto at = [&](int id, int param) { return view->mapFromScene(nodes.portScenePos(id, param)); };
+            auto mouse = [&](QEvent::Type type, QPoint pos, Qt::MouseButtons buttons) {
+                QMouseEvent e(type, pos, view->viewport()->mapToGlobal(pos), Qt::LeftButton, buttons, Qt::NoModifier);
+                QApplication::sendEvent(view->viewport(), &e);
+            };
+            QPoint from = at(s, -1), to = at(c, 0);
+            mouse(QEvent::MouseButtonPress, from, Qt::LeftButton);
+            mouse(QEvent::MouseMove, (from + to) / 2, Qt::LeftButton);
+            mouse(QEvent::MouseMove, to, Qt::LeftButton);
+            mouse(QEvent::MouseButtonRelease, to, Qt::NoButton);
+            bool wired = gui::isWired(registry.find("Primitives/create_cylinder")->params[0], m.object(c)->arguments[0]);
+            check(wired && nodes.wireCount() == 1, "mouse: dragging from an output to an input wires them");
+            QPoint away = to + QPoint(-150, 120);
+            mouse(QEvent::MouseButtonPress, to, Qt::LeftButton);
+            mouse(QEvent::MouseMove, away, Qt::LeftButton);
+            mouse(QEvent::MouseButtonRelease, away, Qt::NoButton);
+            check(!gui::isWired(registry.find("Primitives/create_cylinder")->params[0], m.object(c)->arguments[0]) &&
+                      nodes.wireCount() == 0,
+                  "mouse: dragging a wire off an input disconnects it");
+        }
+
+        gui::Document ex(registry);
+        gui::NodeEditor exEditor(ex);
+        gui::buildExample(ex, 5);
+        exEditor.arrange();
+        check(exEditor.nodeCount() == ex.count(), QString("node editor shows the %1 objects of the fan").arg(ex.count()));
+    }
+
+    // the selection cases example of the documentation: the slider d switches between the two cases
+    {
+        gui::Document ex(registry);
+        int d = gui::buildExample(ex, 6);
+        auto byName = [&](std::string const& name) {
+            for (int row = 0; row < ex.count(); ++row) {
+                if (ex.at(row).name == name) return ex.at(row).id;
+            }
+            return -1;
+        };
+        auto edgeCount = [&]() {
+            int n = 0;
+            if (auto const* o = ex.object(byName("edges to fillet")); o && o->shape) {
+                for (TopExp_Explorer it(o->shape->shape(), TopAbs_EDGE); it.More(); it.Next()) ++n;
+            }
+            return n;
+        };
+        auto caseText = [&]() {
+            auto const* o = ex.object(byName("case 1: B cuts X"));
+            return o && o->ok() ? std::get<std::string>(o->result) : std::string("error");
+        };
+        int n1 = edgeCount();
+        std::string c1 = caseText();
+        bool ok1 = ex.object(byName("part"))->ok();
+        ex.setArguments(d, {12.0, -3.0, 13.0});
+        int n2 = edgeCount();
+        std::string c2 = caseText();
+        bool ok2 = ex.object(byName("part"))->ok();
+        check(c1 == "true" && n1 == 3 && ok1, QString("d = 4: case 1 (%1), %2 notch edges filleted").arg(c1.c_str()).arg(n1));
+        check(c2 == "false" && n2 == 1 && ok2, QString("d = 12: case 2 (%1), %2 edge (X) filleted").arg(c2.c_str()).arg(n2));
+    }
+
+    // the shape history example of the documentation
+    {
+        gui::Document ex(registry);
+        gui::buildExample(ex, 7);
+        auto value = [&](std::string const& name) -> std::string {
+            for (int row = 0; row < ex.count(); ++row) {
+                auto const& o = ex.at(row);
+                if (o.name == name && o.ok()) {
+                    if (auto d = std::get_if<double>(&o.result)) return QString::number(*d).toStdString();
+                    if (auto t = std::get_if<std::string>(&o.result)) return *t;
+                }
+            }
+            return "error";
+        };
+        check(value("top was modified?") == "true", "history: the drilled top is a modified descendent of the top");
+        check(value("number of box faces") == "6",
+              QString("history: 6 faces come only from the box (%1)").arg(value("number of box faces").c_str()));
+    }
 
     out << (failures == 0 ? "ALL PASSED" : QString::number(failures) + " FAILURES") << '\n';
     return failures;

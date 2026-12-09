@@ -12,6 +12,8 @@
 #include <TopoDS_Compound.hxx>
 
 #include <algorithm>
+#include <functional>
+#include <sstream>
 #include <stdexcept>
 
 namespace gui
@@ -121,6 +123,151 @@ void Document::setArguments(int id, std::vector<Value> const& arguments)
     evaluate(*object);
     emit objectChanged(id);
     recomputeDependents(id);
+}
+
+std::vector<int> Document::sources(Value const& value)
+{
+    std::vector<int> ids;
+    if (auto ref = std::get_if<ObjectRef>(&value); ref && ref->isValid()) {
+        ids.push_back(ref->objectId);
+    }
+    else if (auto refs = std::get_if<RefList>(&value)) {
+        for (auto const& r : *refs) {
+            if (r.isValid()) {
+                ids.push_back(r.objectId);
+            }
+        }
+    }
+    return ids;
+}
+
+std::string Document::checkConnection(int targetId, int paramIndex, int sourceId) const
+{
+    ModelObject const* target = object(targetId);
+    ModelObject const* source = object(sourceId);
+    if (!target || !source) {
+        return "unknown object";
+    }
+    OperationSpec const* spec = m_registry.find(target->operationId);
+    if (!spec || paramIndex < 0 || paramIndex >= static_cast<int>(spec->params.size())) {
+        return "unknown parameter";
+    }
+    ParamSpec const& p = spec->params[paramIndex];
+    if (!isWireable(p.type)) {
+        return "'" + p.name + "' cannot be wired";
+    }
+    if (sourceId == targetId || dependents(targetId).count(sourceId)) {
+        return "'" + source->name + "' depends on '" + target->name + "': the connection would create a cycle";
+    }
+    if (source->ok() && !canConnect(p.type, source->kind())) {
+        return "'" + p.name + "' does not take a " + kindName(source->kind());
+    }
+    return {};
+}
+
+std::string Document::connect(int targetId, int paramIndex, int sourceId)
+{
+    std::string error = checkConnection(targetId, paramIndex, sourceId);
+    if (!error.empty()) {
+        return error;
+    }
+    ModelObject* target = mutableObject(targetId);
+    ParamSpec const& p = m_registry.find(target->operationId)->params[paramIndex];
+    Value& argument = target->arguments.at(paramIndex);
+    if (p.type == ParamType::RefList) {
+        RefList refs;
+        if (auto existing = std::get_if<RefList>(&argument)) {
+            refs = *existing;
+        }
+        if (std::find(refs.begin(), refs.end(), ObjectRef{sourceId}) == refs.end()) {
+            refs.push_back(ObjectRef{sourceId});
+        }
+        argument = refs;
+    }
+    else {
+        argument = ObjectRef{sourceId};
+    }
+
+    // the target may have been created before its new input: keep every object after its inputs
+    sortTopologically();
+    evaluate(*target);
+    emit objectChanged(targetId);
+    recomputeDependents(targetId);
+    return {};
+}
+
+void Document::disconnect(int targetId, int paramIndex, int sourceId)
+{
+    ModelObject const* target = object(targetId);
+    OperationSpec const* spec = target ? m_registry.find(target->operationId) : nullptr;
+    if (!spec || paramIndex < 0 || paramIndex >= static_cast<int>(target->arguments.size())) {
+        return;
+    }
+    std::vector<Value> arguments = target->arguments;
+    Value& argument = arguments[paramIndex];
+    ParamSpec const& p = spec->params[paramIndex];
+    if (auto refs = std::get_if<RefList>(&argument)) {
+        refs->erase(std::remove_if(refs->begin(), refs->end(),
+                                   [sourceId](ObjectRef const& r) { return sourceId < 0 || r.objectId == sourceId; }),
+                    refs->end());
+    }
+    else if (p.type == ParamType::Ref) {
+        argument = ObjectRef{};
+    }
+    else if (isWired(p, argument)) {
+        argument = p.defaultValue;
+    }
+    setArguments(targetId, arguments);
+}
+
+void Document::setNodePosition(int id, double x, double y)
+{
+    if (ModelObject* o = mutableObject(id)) {
+        o->hasNodePosition = true;
+        o->nodeX = x;
+        o->nodeY = y;
+    }
+}
+
+void Document::sortTopologically()
+{
+    // depth first: every object after the objects it references, otherwise in the current order
+    std::map<int, size_t> rows;
+    for (size_t i = 0; i < m_objects.size(); ++i) {
+        rows[m_objects[i]->id] = i;
+    }
+    std::vector<size_t> order;
+    std::set<int> seen;
+    std::function<void(int)> visit = [&](int id) {
+        auto it = rows.find(id);
+        if (it == rows.end() || !seen.insert(id).second) {
+            return;
+        }
+        for (auto const& argument : m_objects[it->second]->arguments) {
+            for (int source : sources(argument)) {
+                visit(source);
+            }
+        }
+        order.push_back(it->second);
+    };
+    for (auto const& o : m_objects) {
+        visit(o->id);
+    }
+
+    bool same = true;
+    for (size_t i = 0; i < order.size(); ++i) {
+        same &= order[i] == i;
+    }
+    if (same) {
+        return;
+    }
+    emit aboutToReorder();
+    std::vector<std::unique_ptr<ModelObject>> sorted;
+    for (size_t row : order) {
+        sorted.push_back(std::move(m_objects[row]));
+    }
+    m_objects = std::move(sorted);
+    emit reordered();
 }
 
 void Document::removeObject(int id)
@@ -268,7 +415,8 @@ void Document::evaluate(ModelObject& object)
         object.error = "unknown error";
     }
 
-    if (!object.ok()) {
+    // an object that waits for an input (e.g. a new node in the node editor) is not worth a log line
+    if (!object.ok() && object.error.rfind("select an object", 0) != 0) {
         emit message(QString::fromStdString(object.name + ": " + object.error), true);
     }
 }
@@ -331,6 +479,69 @@ std::string Document::describe(ObjectRef const& ref) const
         name += " / " + shapeTypeName(ref.subType) + " " + std::to_string(ref.subIndex);
     }
     return name;
+}
+
+std::string Document::describeValue(ParamSpec const& p, Value const& v) const
+{
+    switch (p.type) {
+    case ParamType::Continuity:
+        return std::holds_alternative<int>(v) ? continuityName(std::get<int>(v)) : "?";
+    case ParamType::ShapeType:
+        return std::holds_alternative<int>(v) ? shapeTypeName(static_cast<TopAbs_ShapeEnum>(std::get<int>(v))) : "?";
+    default:
+        break;
+    }
+    return std::visit(
+        [&](auto const& x) -> std::string {
+            using T = std::decay_t<decltype(x)>;
+            std::ostringstream s;
+            if constexpr (std::is_same_v<T, std::monostate>) {
+                return "-";
+            }
+            else if constexpr (std::is_same_v<T, double> || std::is_same_v<T, int>) {
+                s << x;
+                return s.str();
+            }
+            else if constexpr (std::is_same_v<T, bool>) {
+                return x ? "true" : "false";
+            }
+            else if constexpr (std::is_same_v<T, std::string>) {
+                return "\"" + x + "\"";
+            }
+            else if constexpr (std::is_same_v<T, gp_Pnt>) {
+                return "(" + formatPoint(x) + ")";
+            }
+            else if constexpr (std::is_same_v<T, gp_Vec>) {
+                return "(" + formatVector(x) + ")";
+            }
+            else if constexpr (std::is_same_v<T, RealList>) {
+                return "[" + formatRealList(x) + "]";
+            }
+            else if constexpr (std::is_same_v<T, IntList>) {
+                return "[" + formatIntList(x) + "]";
+            }
+            else if constexpr (std::is_same_v<T, PointList>) {
+                return std::to_string(x.size()) + " points";
+            }
+            else if constexpr (std::is_same_v<T, PointGrid> || std::is_same_v<T, RealGrid>) {
+                return std::to_string(x.rowLength()) + " x " + std::to_string(x.colLength()) + " grid";
+            }
+            else if constexpr (std::is_same_v<T, ObjectRef>) {
+                // a wired value parameter shows where its value comes from
+                return (isReferenceParam(p.type) ? "" : "<- ") + describe(x);
+            }
+            else if constexpr (std::is_same_v<T, RefList>) {
+                std::string r;
+                for (auto const& ref : x) {
+                    r += (r.empty() ? "" : ", ") + describe(ref);
+                }
+                return "[" + r + "]";
+            }
+            else {
+                return "?";
+            }
+        },
+        v);
 }
 
 } // namespace gui

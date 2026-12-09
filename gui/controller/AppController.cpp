@@ -4,6 +4,7 @@
 #include "controller/ViewerController.h"
 #include "model/Document.h"
 #include "view/MainWindow.h"
+#include "view/NodeEditor.h"
 #include "view/ObjectListModel.h"
 #include "view/OccViewer.h"
 #include "view/OperationBrowser.h"
@@ -90,7 +91,109 @@ AppController::AppController(Document& document, MainWindow& window, QObject* pa
     connect(&window, &MainWindow::controlNetsToggled, m_viewer, &ViewerController::setControlNetsVisible);
     connect(&window, &MainWindow::edgesToggled, m_viewer, &ViewerController::setFaceEdgesVisible);
     connect(&window, &MainWindow::cancelRequested, this, &AppController::cancelPick);
+
+    setupNodeEditor();
 }
+
+void AppController::setupNodeEditor()
+{
+    NodeEditor* nodes = m_window.nodeEditor();
+    connect(nodes, &NodeEditor::nodeSelected, this, [this](int id) { m_window.selectObject(id); });
+    connect(nodes, &NodeEditor::nodeActivated, this, [this](int id) { m_window.selectObject(id); });
+    connect(nodes, &NodeEditor::connectRequested, this, &AppController::connectNodes);
+    connect(nodes, &NodeEditor::disconnectRequested, this, [this](int target, int param, int source) {
+        m_document.disconnect(target, param, source);
+        afterArgumentsChanged(target, true);
+    });
+    connect(nodes, &NodeEditor::createRequested, this, &AppController::createNode);
+    connect(nodes, &NodeEditor::deleteRequested, this, &AppController::deleteObject);
+    connect(nodes, &NodeEditor::renameRequested, this,
+            [this](int id, QString const& name) { m_document.rename(id, name.toStdString()); });
+    connect(nodes, &NodeEditor::visibilityToggleRequested, this,
+            [this](int id, bool visible) { m_document.setVisible(id, visible); });
+    connect(nodes, &NodeEditor::argumentEdited, this, [this](int id, int param, Value const& value) {
+        ModelObject const* object = m_document.object(id);
+        if (!object || param < 0 || param >= static_cast<int>(object->arguments.size())) {
+            return;
+        }
+        auto arguments = object->arguments;
+        arguments[param] = value;
+        m_document.setArguments(id, arguments);
+        afterArgumentsChanged(id, false);
+    });
+    connect(nodes, &NodeEditor::nodeMoved, this,
+            [this](int id, double x, double y) { m_document.setNodePosition(id, x, y); });
+    connect(nodes, &NodeEditor::hint, &m_window, &MainWindow::showHint);
+}
+
+void AppController::afterArgumentsChanged(int objectId, bool wiresChanged)
+{
+    ParameterEditor* editor = m_window.parameterEditor();
+    if (editor->objectId() != objectId) {
+        return;
+    }
+    if (wiresChanged) {
+        editor->editObject(objectId); // wired fields look different
+    }
+    else {
+        editor->reloadValues();
+    }
+}
+
+void AppController::connectNodes(int targetId, int paramIndex, int sourceId)
+{
+    std::string error = m_document.connect(targetId, paramIndex, sourceId);
+    if (!error.empty()) {
+        m_window.log(tr("Cannot connect: %1").arg(QString::fromStdString(error)), true);
+        m_window.showHint(tr("Cannot connect: %1").arg(QString::fromStdString(error)));
+        return;
+    }
+    ModelObject const* target = m_document.object(targetId);
+    ModelObject const* source = m_document.object(sourceId);
+    OperationSpec const* spec = m_document.registry().find(target->operationId);
+    m_window.showHint(tr("Connected %1 to %2.%3")
+                          .arg(QString::fromStdString(source->name), QString::fromStdString(target->name),
+                               QString::fromStdString(spec->params[paramIndex].name)));
+    afterArgumentsChanged(targetId, true);
+}
+
+void AppController::createNode(QString const& operationId, int sourceId)
+{
+    OperationSpec const* spec = m_document.registry().find(operationId.toStdString());
+    if (!spec) {
+        return;
+    }
+    std::vector<Value> defaults;
+    for (auto const& p : spec->params) {
+        defaults.push_back(p.defaultValue);
+    }
+    int id = m_document.addObject(spec->id, defaults);
+
+    // dropped from an output: wire it into the first input that takes it, preferring empty ones
+    if (sourceId >= 0) {
+        ModelObject const* object = m_document.object(id);
+        int best = -1;
+        for (size_t i = 0; i < spec->params.size(); ++i) {
+            if (!m_document.checkConnection(id, static_cast<int>(i), sourceId).empty()) {
+                continue;
+            }
+            Value const& v = object->arguments[i];
+            bool empty = (std::holds_alternative<ObjectRef>(v) && !std::get<ObjectRef>(v).isValid()) ||
+                         (std::holds_alternative<RefList>(v) && std::get<RefList>(v).empty());
+            if (best < 0 || empty) {
+                best = static_cast<int>(i);
+                if (empty) {
+                    break;
+                }
+            }
+        }
+        if (best >= 0) {
+            m_document.connect(id, best, sourceId);
+        }
+    }
+    m_window.selectObject(id);
+}
+
 
 void AppController::createObject(QString const& operationId, std::vector<Value> const& values)
 {
@@ -118,6 +221,7 @@ void AppController::selectObject(int objectId)
     cancelPick();
     m_window.parameterEditor()->editObject(objectId);
     m_window.propertiesView()->showObject(objectId);
+    m_window.nodeEditor()->selectNode(objectId);
     m_viewer->highlight(objectId);
 }
 
@@ -154,7 +258,11 @@ void AppController::cancelPick()
 
 void AppController::deleteSelected()
 {
-    int id = m_window.selectedObjectId();
+    deleteObject(m_window.selectedObjectId());
+}
+
+void AppController::deleteObject(int id)
+{
     ModelObject const* object = m_document.object(id);
     if (!object) {
         return;
@@ -182,7 +290,9 @@ void AppController::loadExample(int index)
         m_window.log(tr("Loaded example: %1").arg(exampleNames().value(index)));
         // fit once the window layout has settled
         auto direction = exampleViewDirection(index);
+        m_window.nodeEditor()->arrange();
         QTimer::singleShot(150, m_viewer, [this, direction]() {
+            m_window.nodeEditor()->fitAll();
             if (direction) {
                 m_window.viewer()->view()->SetProj(direction->X(), direction->Y(), direction->Z());
             }

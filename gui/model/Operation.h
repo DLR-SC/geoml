@@ -53,6 +53,16 @@ struct OperationResult
 
 class Arguments;
 
+/// Parameters that take objects (Ref, RefList).
+bool isReferenceParam(ParamType type);
+/// Parameters that can be wired to the output of another object in the node editor. A wired value parameter
+/// holds an ObjectRef instead of its literal value, e.g. a number parameter wired to a slider.
+bool isWireable(ParamType type);
+/// Whether the result of an object of this kind can be wired into a parameter of this type.
+bool canConnect(ParamType type, ObjectKind kind);
+/// Whether the value of a (non-reference) parameter is wired to another object.
+bool isWired(ParamSpec const& param, Value const& value);
+
 struct OperationSpec
 {
     std::string id;        // unique, e.g. "surfaces/blend_surface"
@@ -95,6 +105,9 @@ public:
     ObjectRef ref(std::string const& name) const;
     RefList refList(std::string const& name) const;
 
+    /// The results of the objects a reference list refers to.
+    std::vector<Payload> payloads(std::string const& name) const;
+
     // resolved references
     geoml::Shape shape(std::string const& name) const;
     TopoDS_Edge edge(std::string const& name) const;
@@ -111,6 +124,8 @@ public:
 
 private:
     Value const& value(std::string const& name) const;
+    /// The result of the object a wired value parameter is connected to, or nullptr if it is not wired.
+    Payload const* wired(std::string const& name) const;
     std::string describe(std::string const& name) const;
 
     Document const& m_document;

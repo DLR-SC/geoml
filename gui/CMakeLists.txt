@@ -24,6 +24,7 @@ set(GEOML_GUI_SOURCES
     operations/TransformOperations.cpp
     operations/NamingOperations.cpp
     operations/UtilityOperations.cpp
+    operations/ParamOperations.cpp
 
     view/OccViewer.h
     view/OccViewer.cpp
@@ -35,6 +36,8 @@ set(GEOML_GUI_SOURCES
     view/ParameterEditor.cpp
     view/PropertiesView.h
     view/PropertiesView.cpp
+    view/NodeEditor.h
+    view/NodeEditor.cpp
     view/MainWindow.h
     view/MainWindow.cpp
 

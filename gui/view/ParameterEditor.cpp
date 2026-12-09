@@ -22,6 +22,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <memory>
 #include <stdexcept>
 
 namespace gui
@@ -201,7 +202,8 @@ void ParameterEditor::rebuild(std::vector<Value> const& values)
     for (size_t i = 0; i < m_spec->params.size(); ++i) {
         ParamSpec const& p = m_spec->params[i];
         QWidget* widget = nullptr;
-        Field field = makeField(static_cast<int>(i), p, widget);
+        Value const& value = i < values.size() ? values[i] : p.defaultValue;
+        Field field = isWired(p, value) ? makeWiredField(p, value, widget) : makeField(static_cast<int>(i), p, widget);
         auto label = new QLabel(QString::fromStdString(p.name), m_form);
         label->setToolTip(QString::fromStdString(p.doc));
         widget->setToolTip(QString::fromStdString(p.doc));
@@ -243,6 +245,27 @@ void ParameterEditor::refreshObjectChoices()
         }
     }
     m_loading = loading;
+}
+
+ParameterEditor::Field ParameterEditor::makeWiredField(ParamSpec const& p, Value const& value, QWidget*& widget)
+{
+    // the value comes from another object (e.g. a slider) through a wire of the node editor
+    auto label = new QLabel(m_form);
+    label->setStyleSheet("color: #2864c8;");
+    auto stored = std::make_shared<Value>(value);
+    Document const& doc = m_document;
+    auto show = [label, stored, &doc, p]() {
+        label->setText(tr("%1   (wired in the node editor)").arg(QString::fromStdString(doc.describeValue(p, *stored))));
+    };
+    Field field;
+    field.get = [stored]() { return *stored; };
+    field.set = [stored, show](Value const& v) {
+        *stored = v;
+        show();
+    };
+    field.refreshChoices = show;
+    widget = label;
+    return field;
 }
 
 ParameterEditor::Field ParameterEditor::makeField(int index, ParamSpec const& p, QWidget*& widget)

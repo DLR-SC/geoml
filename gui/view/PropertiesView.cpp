@@ -29,64 +29,7 @@ QString esc(std::string const& s)
 
 std::string valueText(Document const& doc, ParamSpec const& p, Value const& v)
 {
-    switch (p.type) {
-    case ParamType::Continuity:
-        return std::holds_alternative<int>(v) ? continuityName(std::get<int>(v)) : "?";
-    case ParamType::ShapeType:
-        return std::holds_alternative<int>(v) ? shapeTypeName(static_cast<TopAbs_ShapeEnum>(std::get<int>(v))) : "?";
-    default:
-        break;
-    }
-    return std::visit(
-        [&](auto const& x) -> std::string {
-            using T = std::decay_t<decltype(x)>;
-            std::ostringstream s;
-            if constexpr (std::is_same_v<T, std::monostate>) {
-                return "-";
-            }
-            else if constexpr (std::is_same_v<T, double> || std::is_same_v<T, int>) {
-                s << x;
-                return s.str();
-            }
-            else if constexpr (std::is_same_v<T, bool>) {
-                return x ? "true" : "false";
-            }
-            else if constexpr (std::is_same_v<T, std::string>) {
-                return "\"" + x + "\"";
-            }
-            else if constexpr (std::is_same_v<T, gp_Pnt>) {
-                return "(" + formatPoint(x) + ")";
-            }
-            else if constexpr (std::is_same_v<T, gp_Vec>) {
-                return "(" + formatVector(x) + ")";
-            }
-            else if constexpr (std::is_same_v<T, RealList>) {
-                return "[" + formatRealList(x) + "]";
-            }
-            else if constexpr (std::is_same_v<T, IntList>) {
-                return "[" + formatIntList(x) + "]";
-            }
-            else if constexpr (std::is_same_v<T, PointList>) {
-                return std::to_string(x.size()) + " points";
-            }
-            else if constexpr (std::is_same_v<T, PointGrid> || std::is_same_v<T, RealGrid>) {
-                return std::to_string(x.rowLength()) + " x " + std::to_string(x.colLength()) + " grid";
-            }
-            else if constexpr (std::is_same_v<T, ObjectRef>) {
-                return doc.describe(x);
-            }
-            else if constexpr (std::is_same_v<T, RefList>) {
-                std::string r;
-                for (auto const& ref : x) {
-                    r += (r.empty() ? "" : ", ") + doc.describe(ref);
-                }
-                return "[" + r + "]";
-            }
-            else {
-                return "?";
-            }
-        },
-        v);
+    return doc.describeValue(p, v);
 }
 
 void describeCurve(std::ostringstream& s, Handle(Geom_Curve) const& curve)
@@ -170,6 +113,9 @@ void PropertiesView::showObject(int objectId)
         Payload const& p = object->result;
         if (auto text = std::get_if<std::string>(&p)) {
             s << "<tr><td>Value</td><td><b>" << esc(*text).toStdString() << "</b></td></tr>";
+        }
+        else if (auto number = std::get_if<double>(&p)) {
+            s << "<tr><td>Number</td><td><b>" << *number << "</b></td></tr>";
         }
         else if (auto c = std::get_if<Handle(Geom_Curve)>(&p)) {
             describeCurve(s, *c);

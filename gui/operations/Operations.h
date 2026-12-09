@@ -16,9 +16,11 @@ void registerShapeOperations(OperationRegistry& registry);
 void registerTransformOperations(OperationRegistry& registry);
 void registerNamingOperations(OperationRegistry& registry);
 void registerUtilityOperations(OperationRegistry& registry);
+void registerParamOperations(OperationRegistry& registry);
 
 inline void registerAllOperations(OperationRegistry& registry)
 {
+    registerParamOperations(registry);
     registerCurveOperations(registry);
     registerSurfaceOperations(registry);
     registerBlendOperations(registry);

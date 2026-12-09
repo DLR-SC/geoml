@@ -33,6 +33,13 @@ private:
     void finishPick(ObjectRef const& ref);
     void cancelPick();
     void deleteSelected();
+    void deleteObject(int id);
+
+    // node editor
+    void setupNodeEditor();
+    void connectNodes(int targetId, int paramIndex, int sourceId);
+    void createNode(QString const& operationId, int sourceId);
+    void afterArgumentsChanged(int objectId, bool wiresChanged);
     void exportBrep();
     void saveImage();
 

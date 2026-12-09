@@ -21,6 +21,8 @@ class OperationBrowser;
 class ParameterEditor;
 class PropertiesView;
 
+class NodeEditor;
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -34,6 +36,7 @@ public:
     OperationBrowser* operationBrowser() const { return m_browser; }
     ParameterEditor* parameterEditor() const { return m_editor; }
     PropertiesView* propertiesView() const { return m_properties; }
+    NodeEditor* nodeEditor() const { return m_nodeEditor; }
 
     void log(QString const& text, bool isError = false);
     void showHint(QString const& text);
@@ -68,6 +71,9 @@ private:
     OperationBrowser* m_browser;
     ParameterEditor* m_editor;
     PropertiesView* m_properties;
+    NodeEditor* m_nodeEditor;
+    int m_restoreSelection = -1;
+    bool m_resetting = false;
     QPlainTextEdit* m_log;
 };
 

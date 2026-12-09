@@ -268,6 +268,202 @@ int fan(Document& doc)
     return -1; // nothing selected: show the fan without highlight
 }
 
+// ---- node graphs: the documentation examples of history predicates, and a parametric tree driven by sliders
+
+ObjectRef R(int id)
+{
+    return ObjectRef{id};
+}
+
+constexpr int unlimited = 1000000;
+
+// select_subshapes(shape, predicate) followed by unique_element
+int selectUnique(Document& doc, int shape, int predicate, std::string const& name)
+{
+    int all = doc.addObject("Shape (naming & choosing)/select_subshapes", {R(shape), R(predicate), unlimited},
+                            name + " (selection)");
+    doc.setVisible(all, false);
+    int one = doc.addObject("Shape (naming & choosing)/unique_element", {R(all)}, name);
+    doc.setVisible(one, false);
+    return one;
+}
+
+int andOf(Document& doc, int l, int r, std::string const& name)
+{
+    return doc.addObject("Predicates/operator&& (and)", {R(l), R(r)}, name);
+}
+
+// docs/examples/selection_cases_example.cpp: L = (case_1 && selection_1) || (case_2 && selection_2)
+//
+// A box B, moved along the front upper edge X of a box by d, is subtracted from the box. Modelling intention:
+//   case 1, B cuts X:         fillet the edges of the notch on the front face
+//   case 2, B does not cut X: fillet X
+// The slider d moves B; the history predicate decides the case on every change.
+int selectionCases(Document& doc)
+{
+    int d = doc.addObject("Params/Number slider", {4.0, -3.0, 13.0}, "d (position of B)");
+
+    int box = doc.addObject("Primitives/create_box", {10.0, 6.0, 4.0}, "box");
+    int isFront = doc.addObject("Predicates/is_face_at", {1, 0.0, 1e-6}, "is_face_at y = 0");
+    int isTop = doc.addObject("Predicates/is_face_at", {2, 4.0, 1e-6}, "is_face_at z = 4");
+    int front = selectUnique(doc, box, isFront, "front");
+    int top = selectUnique(doc, box, isTop, "top");
+    int isEdge = doc.addObject("Predicates/is_edge", {}, "is_edge");
+    int ofFront = doc.addObject("Predicates/is_subshape_of", {R(front)}, "is_subshape_of front");
+    int ofTop = doc.addObject("Predicates/is_subshape_of", {R(top)}, "is_subshape_of top");
+    int xPredicate = andOf(doc, isEdge, andOf(doc, ofFront, ofTop, "of front and top"), "edge of front and top");
+    int x = selectUnique(doc, box, xPredicate, "X (front upper edge)");
+
+    // B = box(2, 2, 2) at (d, -1, 3)
+    int b0 = doc.addObject("Primitives/create_box", {2.0, 2.0, 2.0}, "B (2 x 2 x 2)");
+    int b1 = doc.addObject("Transformations/translate (shape)", {R(b0), gp_Vec(0, -1, 3), 1.0}, "B lifted");
+    int b = doc.addObject("Transformations/translate (shape)", {R(b1), gp_Vec(1, 0, 0), R(d)}, "B");
+    int result = doc.addObject("Boolean operations/boolean_subtract", {R(box), R(b)}, "box - B");
+
+    // the cases, with a history predicate: B cuts X if the result has a modified descendent of X
+    int modifiedX = doc.addObject("Predicates/is_modified_descendent_of", {R(x), unlimited},
+                                  "is_modified_descendent_of X");
+    int case1 = doc.addObject("Shape (naming & choosing)/has_subshape_that", {R(result), R(modifiedX)},
+                              "case 1: B cuts X");
+
+    // selection 1: the edges shared by the front face and the faces from B
+    int isFace = doc.addObject("Predicates/is_face", {}, "is_face");
+    int fromFront = doc.addObject("Predicates/is_descendent_of", {R(front), unlimited}, "is_descendent_of front");
+    int frontNow = selectUnique(doc, result, andOf(doc, isFace, fromFront, "face from front"), "front now");
+    int fromB = doc.addObject("Predicates/is_descendent_of_subshape_in", {R(b), unlimited},
+                              "is_descendent_of_subshape_in B");
+    int facesFromB = doc.addObject("Shape (naming & choosing)/select_subshapes",
+                                   {R(result), R(andOf(doc, isFace, fromB, "face from B")), unlimited}, "faces from B");
+    doc.setVisible(facesFromB, false);
+    int ofFrontNow = doc.addObject("Predicates/is_subshape_of", {R(frontNow)}, "is_subshape_of front now");
+    int ofFacesFromB = doc.addObject("Predicates/is_subshape_of", {R(facesFromB)}, "is_subshape_of faces from B");
+    int selection1 = andOf(doc, isEdge, andOf(doc, ofFrontNow, ofFacesFromB, "of front now and B"),
+                           "selection 1: notch edges");
+
+    // selection 2: the edge X itself
+    int fromX = doc.addObject("Predicates/is_descendent_of", {R(x), unlimited}, "is_descendent_of X");
+    int selection2 = andOf(doc, isEdge, fromX, "selection 2: X");
+
+    int criterion = doc.addObject("Predicates/select_case (two cases)", {R(case1), R(selection1), R(selection2)},
+                                  "L (selection criterion)");
+    int edges = doc.addObject("Shape (naming & choosing)/select_subshapes", {R(result), R(criterion), unlimited},
+                              "edges to fillet");
+    doc.setVisible(edges, false);
+    int part = doc.addObject("Utilities/make_fillet", {R(result), R(edges), 0.3}, "part");
+    doc.setColor(part, Color{0.95, 0.55, 0.10});
+    return d;
+}
+
+// docs/examples/shape_history_example.cpp: drill a hole through a box and cut away a corner. History predicates
+// find the faces of the result that come from the top face of the box, from the drill or from the corner tool.
+int shapeHistory(Document& doc)
+{
+    int radius = doc.addObject("Params/Number slider", {2.0, 0.5, 4.0}, "drill radius");
+    int size = doc.addObject("Params/Number slider", {3.0, 0.5, 6.0}, "corner size");
+
+    int box = doc.addObject("Primitives/create_box", {10.0, 10.0, 10.0}, "box");
+    int cylinder = doc.addObject("Primitives/create_cylinder", {R(radius), 12.0}, "cylinder");
+    int drill = doc.addObject("Transformations/translate (shape)", {R(cylinder), gp_Vec(5, 5, -1), 1.0}, "drill");
+
+    // the sub-shapes to follow through the modelling operations
+    int atTop = doc.addObject("Predicates/is_face_at", {2, 10.0, 1e-6}, "is_face_at z = 10");
+    int top = selectUnique(doc, box, atTop, "top");
+    int cylindrical = doc.addObject("Predicates/is_cylindrical_face", {}, "is_cylindrical_face");
+    int wall = selectUnique(doc, drill, cylindrical, "drill wall");
+
+    // step 1: drill the hole
+    int drilled = doc.addObject("Boolean operations/boolean_subtract", {R(box), R(drill)}, "drilled");
+    int isFace = doc.addObject("Predicates/is_face", {}, "is_face");
+    int fromTop = doc.addObject("Predicates/is_descendent_of", {R(top), unlimited}, "is_descendent_of top");
+    int faceFromTop = andOf(doc, isFace, fromTop, "face from top");
+    int drilledTop = selectUnique(doc, drilled, faceFromTop, "drilled top");
+    doc.addObject("Shape (naming & choosing)/is_modified_descendent_of", {R(drilledTop), R(top), unlimited},
+                  "top was modified?");
+
+    // step 2: cut away a corner of size s at (11 - s, 11 - s, 11 - s)
+    int corner0 = doc.addObject("Primitives/create_box", {R(size), R(size), R(size)}, "corner box");
+    int offset = doc.addObject("Math/a - b", {11.0, R(size)}, "11 - corner size");
+    int corner = doc.addObject("Transformations/translate (shape)", {R(corner0), gp_Vec(1, 1, 1), R(offset)},
+                               "corner tool");
+    int result = doc.addObject("Boolean operations/boolean_subtract", {R(drilled), R(corner)}, "result");
+    doc.setVisible(result, false);
+
+    // history predicates follow the history over both steps
+    int fromDrill = doc.addObject("Predicates/is_descendent_of_subshape_in", {R(drill), unlimited},
+                                  "is_descendent_of_subshape_in drill");
+    int fromCorner = doc.addObject("Predicates/is_descendent_of_subshape_in", {R(corner), unlimited},
+                                   "is_descendent_of_subshape_in corner");
+    int fromTools = doc.addObject("Predicates/operator|| (or)", {R(fromDrill), R(fromCorner)}, "from a tool");
+    int toolFaces = doc.addObject("Shape (naming & choosing)/select_subshapes",
+                                  {R(result), R(andOf(doc, isFace, fromTools, "face from a tool")), unlimited},
+                                  "faces from the tools");
+    doc.setColor(toolFaces, Color{0.55, 0.57, 0.62});
+    int notFromTools = doc.addObject("Predicates/operator! (not)", {R(fromTools)}, "not from a tool");
+    int boxFaces = doc.addObject("Shape (naming & choosing)/select_subshapes",
+                                 {R(result), R(andOf(doc, isFace, notFromTools, "face only from the box")), unlimited},
+                                 "faces only from the box");
+    doc.setColor(boxFaces, Color{0.20, 0.45, 0.75});
+    doc.addObject("Shape (naming & choosing)/size", {R(boxFaces)}, "number of box faces");
+
+    int resultTop = selectUnique(doc, result, faceFromTop, "result top");
+    int isEdge = doc.addObject("Predicates/is_edge", {}, "is_edge");
+    int topEdges = doc.addObject("Shape (naming & choosing)/select_subshapes", {R(resultTop), R(isEdge), unlimited},
+                                 "edges of the top face");
+    doc.setColor(topEdges, Color{0.95, 0.55, 0.10});
+    doc.setVisible(wall, false);
+    return radius;
+}
+
+// a tree: a trunk and two rings of tilted branches, every dimension a slider
+int parametricTree(Document& doc)
+{
+    int height = doc.addObject("Params/Number slider", {4.0, 1.0, 8.0}, "trunk height");
+    int radius = doc.addObject("Params/Number slider", {0.25, 0.05, 0.8}, "trunk radius");
+    int angle = doc.addObject("Params/Number slider", {40.0, 0.0, 85.0}, "branch angle");
+    int count = doc.addObject("Params/Integer slider", {5, 1, 12}, "branches per ring");
+    int ratio = doc.addObject("Params/Number slider", {0.55, 0.2, 0.9}, "branch / trunk ratio");
+
+    int trunk = doc.addObject("Primitives/create_cylinder", {R(radius), R(height)}, "trunk");
+    doc.setColor(trunk, Color{0.45, 0.30, 0.18});
+
+    int length = doc.addObject("Math/a * b", {R(height), R(ratio)}, "branch length");
+    int thickness = doc.addObject("Math/a * b", {R(radius), R(ratio)}, "branch radius");
+    int branch = doc.addObject("Primitives/create_cylinder", {R(thickness), R(length)}, "branch");
+    int tilt = doc.addObject("Transformations/Transform (rotation)", {gp_Pnt(0, 0, 0), gp_Vec(1, 0, 0), R(angle)},
+                             "tilt");
+    int tilted = doc.addObject("Transformations/apply to shape", {R(tilt), R(branch)}, "tilted branch");
+
+    int step = doc.addObject("Math/a / b", {360.0, R(count)}, "angle between branches");
+    int spin = doc.addObject("Transformations/Transform (rotation)", {gp_Pnt(0, 0, 0), gp_Vec(0, 0, 1), R(step)},
+                             "spin");
+
+    // upper ring at 90 % of the trunk
+    int upperHeight = doc.addObject("Math/a * b", {R(height), 0.9}, "upper ring height");
+    int upper = doc.addObject("Transformations/translate (shape)", {R(tilted), gp_Vec(0, 0, 1), R(upperHeight)},
+                              "upper branch");
+    int upperRing = doc.addObject("Transformations/repeat_shape", {R(upper), R(spin), R(count)}, "upper ring");
+
+    // lower ring at 55 %, turned by half a step and with longer branches
+    int halfStep = doc.addObject("Math/a / b", {R(step), 2.0}, "half step");
+    int turn = doc.addObject("Transformations/Transform (rotation)", {gp_Pnt(0, 0, 0), gp_Vec(0, 0, 1), R(halfStep)},
+                             "half turn");
+    int longer = doc.addObject("Transformations/Transform (scaling)", {gp_Pnt(0, 0, 0), 1.35}, "longer");
+    int lower0 = doc.addObject("Transformations/apply to shape", {R(longer), R(tilted)}, "longer branch");
+    int lower1 = doc.addObject("Transformations/apply to shape", {R(turn), R(lower0)}, "turned branch");
+    int lowerHeight = doc.addObject("Math/a * b", {R(height), 0.55}, "lower ring height");
+    int lower = doc.addObject("Transformations/translate (shape)", {R(lower1), gp_Vec(0, 0, 1), R(lowerHeight)},
+                              "lower branch");
+    int lowerRing = doc.addObject("Transformations/repeat_shape", {R(lower), R(spin), R(count)}, "lower ring");
+
+    for (int id : {upperRing, lowerRing}) {
+        doc.setColor(id, Color{0.30, 0.60, 0.25});
+    }
+    for (int id : {branch, tilted, lower0}) {
+        doc.setVisible(id, false);
+    }
+    return angle;
+}
+
 } // namespace
 
 QStringList exampleNames()
@@ -279,6 +475,9 @@ QStringList exampleNames()
         QObject::tr("Modeling with history, predicates and fillet"),
         QObject::tr("Curve network (Gordon surface)"),
         QObject::tr("Fan with serrated blades"),
+        QObject::tr("Node graph: selection cases with history predicates (docs)"),
+        QObject::tr("Node graph: shape history, drill and corner (docs)"),
+        QObject::tr("Node graph: parametric tree"),
     };
 }
 
@@ -286,6 +485,12 @@ std::optional<gp_Dir> exampleViewDirection(int index)
 {
     if (index == 5) {
         return gp_Dir(0.35, -0.45, 1.0); // the fan from the front, slightly from the side
+    }
+    if (index == 6) {
+        return gp_Dir(0.45, -1.0, 0.75); // the front face with the notch or the rounded edge X
+    }
+    if (index == 8) {
+        return gp_Dir(1.0, -1.0, 0.35); // the tree from the side
     }
     return std::nullopt;
 }
@@ -300,6 +505,9 @@ int buildExample(Document& document, int index)
     case 3: return modelingWithHistory(document);
     case 4: return curveNetwork(document);
     case 5: return fan(document);
+    case 6: return selectionCases(document);
+    case 7: return shapeHistory(document);
+    case 8: return parametricTree(document);
     default: return -1;
     }
 }

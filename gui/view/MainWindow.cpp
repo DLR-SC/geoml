@@ -1,6 +1,7 @@
 #include "view/MainWindow.h"
 
 #include "model/Document.h"
+#include "view/NodeEditor.h"
 #include "view/ObjectListModel.h"
 #include "view/OccViewer.h"
 #include "view/OperationBrowser.h"
@@ -16,9 +17,11 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QSignalBlocker>
 #include <QStatusBar>
 #include <QTableView>
 #include <QTime>
+#include <QTimer>
 #include <QToolBar>
 
 namespace gui
@@ -75,27 +78,55 @@ MainWindow::MainWindow(Document const& document, QStringList const& exampleNames
     addDockWidget(Qt::RightDockWidgetArea, propertiesDock);
     splitDockWidget(editorDock, propertiesDock, Qt::Vertical);
 
-    // bottom: log
+    // bottom: the node editor for visual programming, and the log
+    m_nodeEditor = new NodeEditor(document, this);
+    auto nodesDock = new QDockWidget(tr("Node editor (visual programming)"), this);
+    nodesDock->setObjectName("nodes");
+    nodesDock->setWidget(m_nodeEditor);
+    setCorner(Qt::BottomLeftCorner, Qt::BottomDockWidgetArea);
+    setCorner(Qt::BottomRightCorner, Qt::BottomDockWidgetArea);
+    addDockWidget(Qt::BottomDockWidgetArea, nodesDock);
+
     m_log = new QPlainTextEdit(this);
     m_log->setReadOnly(true);
     m_log->setMaximumBlockCount(2000);
     auto logDock = new QDockWidget(tr("Log"), this);
     logDock->setObjectName("log");
     logDock->setWidget(m_log);
-    addDockWidget(Qt::BottomDockWidgetArea, logDock);
+    addDockWidget(Qt::RightDockWidgetArea, logDock);
+    tabifyDockWidget(propertiesDock, logDock);
+    propertiesDock->raise();
 
     resizeDocks({browserDock, editorDock}, {420, 480}, Qt::Horizontal);
     resizeDocks({browserDock, objectsDock}, {450, 400}, Qt::Vertical);
     resizeDocks({editorDock, propertiesDock}, {560, 300}, Qt::Vertical);
-    resizeDocks({logDock}, {110}, Qt::Vertical);
+    // the bottom dock gets its height once the window is laid out
+    QTimer::singleShot(0, this, [this, nodesDock]() { resizeDocks({nodesDock}, {height() * 9 / 20}, Qt::Vertical); });
 
     createMenus(exampleNames);
-    for (auto dock : {browserDock, objectsDock, editorDock, propertiesDock, logDock}) {
+    for (auto dock : {browserDock, objectsDock, editorDock, propertiesDock, nodesDock, logDock}) {
         menuBar()->actions().at(2)->menu()->addAction(dock->toggleViewAction());
     }
 
     connect(m_objectList->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
-            [this](QModelIndex const& current) { emit objectSelected(m_objectModel->idAt(current.row())); });
+            [this](QModelIndex const& current) {
+                if (!m_resetting) {
+                    emit objectSelected(m_objectModel->idAt(current.row()));
+                }
+            });
+    // the document reorders its objects when the node editor wires an object into an older one: keep the selection
+    connect(m_objectModel, &QAbstractItemModel::modelAboutToBeReset, this, [this]() {
+        m_restoreSelection = selectedObjectId();
+        m_resetting = true;
+    });
+    connect(m_objectModel, &QAbstractItemModel::modelReset, this, [this]() {
+        m_resetting = false;
+        QModelIndex index = m_objectModel->indexOfId(m_restoreSelection);
+        if (index.isValid()) {
+            QSignalBlocker block(m_objectList->selectionModel());
+            m_objectList->setCurrentIndex(index);
+        }
+    });
 
     statusBar()->showMessage(tr("Left mouse: rotate, middle mouse / Shift+left: pan, wheel: zoom, click: select"));
 }
@@ -152,7 +183,12 @@ void MainWindow::createMenus(QStringList const& exampleNames)
                "face, ...). Press <i>Pick</i> and click it in the 3D view. Esc cancels picking.</p>"
                "<p><b>3D view:</b> left mouse rotates, middle mouse or Shift+left pans, the wheel zooms, a click "
                "selects. F fits all, C toggles control nets.</p>"
-               "<p><b>Examples</b> builds ready-made documents, e.g. a blend surface playground.</p>"));
+               "<p><b>Node editor:</b> every object is a node. Drag from an output (right) to an input (left) "
+               "to connect, drag a connected input away to disconnect, double-click the canvas to add a node. "
+               "Number sliders, toggles and math nodes can be wired into number, point and true/false "
+               "parameters; dragging a slider recomputes everything downstream.</p>"
+               "<p><b>Examples</b> builds ready-made documents, e.g. a blend surface playground or the "
+               "history-predicate examples of the documentation.</p>"));
     });
 }
 
@@ -161,6 +197,7 @@ void MainWindow::log(QString const& text, bool isError)
     QString line = QTime::currentTime().toString("HH:mm:ss  ") + text;
     if (isError) {
         m_log->appendHtml("<span style='color:#c00000'>" + line.toHtmlEscaped() + "</span>");
+        statusBar()->showMessage(text, 10000); // the log may be hidden behind the properties
     }
     else {
         m_log->appendPlainText(line);

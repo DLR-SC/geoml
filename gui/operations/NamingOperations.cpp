@@ -4,6 +4,13 @@
 
 #include <geoml/predicates/predicate_functions.h>
 
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <TopoDS.hxx>
+
+#include <cmath>
+
 #include <memory>
 #include <stdexcept>
 
@@ -152,8 +159,6 @@ void registerNamingOperations(OperationRegistry& r)
         addOperation(r, shapes, name, signature, doc, {param::ref("shape", "The shape")},
                      [f](Arguments const& a) -> OperationResult { return f(a.shape("shape")); });
     };
-    unary("size", "size_t Shape::size() const", "Number of direct sub-shapes.",
-          [](geoml::Shape const& s) { return std::to_string(s.size()); });
     unary("is_empty", "bool Shape::is_empty() const", "Whether the shape has no sub-shapes.",
           [](geoml::Shape const& s) { return boolText(s.is_empty()); });
     unary("is_null", "bool Shape::is_null() const", "Whether the shape is null.",
@@ -182,6 +187,11 @@ void registerNamingOperations(OperationRegistry& r)
         [](Arguments const& a) -> OperationResult {
             return boolText(a.shape("shape").has_subshape_that(a.predicate("predicate")));
         });
+
+    addOperation(
+        r, shapes, "size", "size_t Shape::size() const", "Number of direct sub-shapes, e.g. of a selection. The result is a Number that can be wired.",
+        {param::ref("shape", "The shape")},
+        [](Arguments const& a) -> OperationResult { return static_cast<double>(a.shape("shape").size()); });
 
     auto binary = [&](std::string const& name, std::string const& signature, std::string const& doc,
                       std::function<bool(geoml::Shape const&, geoml::Shape const&)> f) {
@@ -302,6 +312,51 @@ void registerNamingOperations(OperationRegistry& r)
         r, preds, "evaluate", "bool ShapePredicate::operator()(Shape const& s) const",
         "Evaluates a predicate on a shape.", {param::ref("predicate", "A predicate"), param::ref("shape", "The shape")},
         [](Arguments const& a) -> OperationResult { return boolText(a.predicate("predicate")(a.shape("shape"))); });
+
+    // ---- geometric predicates and case selection, as in the geoml documentation examples
+
+    addOperation(
+        r, preds, "is_face_at", "ShapePredicate is_face_at(int axis, double value)   (documentation example)",
+        "Faces whose centre of mass has the coordinate 'value' in direction 'axis' (0: x, 1: y, 2: z). A custom "
+        "geometric predicate, as in the selection examples of the documentation.",
+        {param::integer("axis", 2, "0: x, 1: y, 2: z", 0, 2), param::real("value", 0.0, "The coordinate"),
+         param::real("tolerance", 1e-6, "Tolerance", 0, 1e6)},
+        [](Arguments const& a) -> OperationResult {
+            int axis = a.integer("axis");
+            double value = a.real("value"), tolerance = a.real("tolerance");
+            if (axis < 0 || axis > 2) {
+                throw std::runtime_error("axis must be 0, 1 or 2");
+            }
+            return predicateResult(geoml::ShapePredicate([axis, value, tolerance](geoml::Shape const& s) {
+                if (!s.is_type(TopAbs_FACE)) {
+                    return false;
+                }
+                GProp_GProps props;
+                BRepGProp::SurfaceProperties(s.shape(), props);
+                return std::abs(props.CentreOfMass().Coord(axis + 1) - value) < tolerance;
+            }));
+        });
+
+    addOperation(
+        r, preds, "is_cylindrical_face", "ShapePredicate select_cylindrical_face   (documentation example)",
+        "Faces whose surface is a cylinder, e.g. the wall of a drill.", {},
+        [](Arguments const&) -> OperationResult {
+            return predicateResult(geoml::ShapePredicate([](geoml::Shape const& s) {
+                return s.is_type(TopAbs_FACE) &&
+                       BRepAdaptor_Surface(TopoDS::Face(s.shape())).GetType() == GeomAbs_Cylinder;
+            }));
+        });
+
+    addOperation(
+        r, preds, "select_case (two cases)",
+        "ShapePredicate L = (case_1 && selection_1) || (!case_1 && selection_2)   (documentation example)",
+        "The selection criterion of two mutually exclusive cases: selection_1 if case_1 holds, else selection_2. "
+        "Wire a true/false query into case_1, e.g. has_subshape_that with a history predicate.",
+        {param::boolean("case_1", true, "Whether case 1 applies (case 2 is its negation)"),
+         param::ref("selection_1", "The predicate of case 1"), param::ref("selection_2", "The predicate of case 2")},
+        [](Arguments const& a) -> OperationResult {
+            return predicateResult(a.boolean("case_1") ? a.predicate("selection_1") : a.predicate("selection_2"));
+        });
 }
 
 } // namespace gui

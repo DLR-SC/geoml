@@ -21,6 +21,8 @@ ObjectListModel::ObjectListModel(Document const& document, QObject* parent)
             [this](int, int row) { beginRemoveRows({}, row, row); });
     connect(&document, &Document::objectRemoved, this, [this](int) { endRemoveRows(); });
     connect(&document, &Document::objectChanged, this, &ObjectListModel::onChanged);
+    connect(&document, &Document::aboutToReorder, this, [this]() { beginResetModel(); });
+    connect(&document, &Document::reordered, this, [this]() { endResetModel(); });
     connect(&document, &Document::objectAppearanceChanged, this, &ObjectListModel::onChanged);
 }
 
@@ -74,6 +76,9 @@ QVariant ObjectListModel::data(QModelIndex const& index, int role) const
             }
             if (auto text = std::get_if<std::string>(&object.result)) {
                 return QString::fromStdString(*text);
+            }
+            if (auto number = std::get_if<double>(&object.result)) {
+                return QString::number(*number, 'g', 8);
             }
             if (object.shape) {
                 return QString::fromStdString(shapeTypeName(object.shape->shape().ShapeType()));

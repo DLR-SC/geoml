@@ -35,14 +35,16 @@ enum class ObjectKind
     Predicate,
     BlendCurveConnection,
     BlendSurfaceConnection,
-    Scalar
+    Scalar,
+    Number
 };
 
-/// The result of an operation. Scalars (numbers, booleans, query results) are kept as text.
+/// The result of an operation. Query results (booleans, counts, ...) are kept as text; numbers that can be
+/// wired into numeric parameters (sliders, math) are doubles.
 using Payload = std::variant<std::monostate, geoml::Shape, Handle(Geom_Curve), Handle(Geom_Surface), gp_Pnt, gp_Vec,
                              PointList, PointGrid, std::shared_ptr<geoml::Transform>,
                              std::shared_ptr<geoml::ShapePredicate>, std::shared_ptr<geoml::BlendCurveConnection>,
-                             std::shared_ptr<geoml::BlendSurfaceConnection>, std::string>;
+                             std::shared_ptr<geoml::BlendSurfaceConnection>, std::string, double>;
 
 ObjectKind kindOf(Payload const& payload);
 std::string kindName(ObjectKind kind);
@@ -71,6 +73,10 @@ struct ModelObject
 
     bool visible = true;
     Color color;
+
+    // the position of the object's node in the node editor; set when the user moves it
+    bool hasNodePosition = false;
+    double nodeX = 0.0, nodeY = 0.0;
 
     ObjectKind kind() const { return kindOf(result); }
     bool ok() const { return error.empty(); }

@@ -62,6 +62,7 @@ private:
 
     void rebuild(std::vector<Value> const& values);
     Field makeField(int index, ParamSpec const& p, QWidget*& widget);
+    Field makeWiredField(ParamSpec const& p, Value const& value, QWidget*& widget);
     void edited();
     bool collect(std::vector<Value>& values);
     void submit();

@@ -9,10 +9,64 @@
 #include <TopoDS.hxx>
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace gui
 {
+
+bool isReferenceParam(ParamType type)
+{
+    return type == ParamType::Ref || type == ParamType::RefList;
+}
+
+bool isWireable(ParamType type)
+{
+    switch (type) {
+    case ParamType::Real:
+    case ParamType::Integer:
+    case ParamType::Bool:
+    case ParamType::Point:
+    case ParamType::Vector:
+    case ParamType::PointList:
+    case ParamType::PointGrid:
+    case ParamType::Ref:
+    case ParamType::RefList:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool canConnect(ParamType type, ObjectKind kind)
+{
+    switch (type) {
+    case ParamType::Real:
+    case ParamType::Integer:
+        return kind == ObjectKind::Number;
+    case ParamType::Bool:
+        return kind == ObjectKind::Number || kind == ObjectKind::Scalar;
+    case ParamType::Point:
+        return kind == ObjectKind::Point;
+    case ParamType::Vector:
+        return kind == ObjectKind::Vector;
+    case ParamType::PointList:
+        return kind == ObjectKind::PointList;
+    case ParamType::PointGrid:
+        return kind == ObjectKind::PointGrid;
+    case ParamType::Ref:
+    case ParamType::RefList:
+        // objects whose evaluation failed have no kind: let them connect, their error tells what is wrong
+        return kind != ObjectKind::Number && kind != ObjectKind::Scalar;
+    default:
+        return false;
+    }
+}
+
+bool isWired(ParamSpec const& param, Value const& value)
+{
+    return !isReferenceParam(param.type) && std::holds_alternative<ObjectRef>(value);
+}
 
 int OperationSpec::paramIndex(std::string const& name) const
 {
@@ -60,8 +114,30 @@ T const& get(Value const& v, std::string const& what)
 }
 } // namespace
 
+Payload const* Arguments::wired(std::string const& name) const
+{
+    if (auto r = std::get_if<ObjectRef>(&value(name))) {
+        return &m_document.payload(*r);
+    }
+    return nullptr;
+}
+
+namespace
+{
+std::string wiredError(std::string const& what, std::string const& expected, Payload const& p)
+{
+    return what + " is wired to a " + kindName(kindOf(p)) + ", but needs a " + expected;
+}
+} // namespace
+
 double Arguments::real(std::string const& name) const
 {
+    if (Payload const* p = wired(name)) {
+        if (auto d = std::get_if<double>(p)) {
+            return *d;
+        }
+        throw std::runtime_error(wiredError(describe(name), "Number", *p));
+    }
     Value const& v = value(name);
     if (auto i = std::get_if<int>(&v)) {
         return *i;
@@ -71,11 +147,26 @@ double Arguments::real(std::string const& name) const
 
 int Arguments::integer(std::string const& name) const
 {
+    if (Payload const* p = wired(name)) {
+        if (auto d = std::get_if<double>(p)) {
+            return static_cast<int>(std::lround(*d));
+        }
+        throw std::runtime_error(wiredError(describe(name), "Number", *p));
+    }
     return get<int>(value(name), describe(name));
 }
 
 bool Arguments::boolean(std::string const& name) const
 {
+    if (Payload const* p = wired(name)) {
+        if (auto d = std::get_if<double>(p)) {
+            return *d != 0.0;
+        }
+        if (auto text = std::get_if<std::string>(p); text && (*text == "true" || *text == "false")) {
+            return *text == "true";
+        }
+        throw std::runtime_error(wiredError(describe(name), "true/false value or a Number", *p));
+    }
     return get<bool>(value(name), describe(name));
 }
 
@@ -86,11 +177,23 @@ std::string Arguments::string(std::string const& name) const
 
 gp_Pnt Arguments::point(std::string const& name) const
 {
+    if (Payload const* p = wired(name)) {
+        if (auto pt = std::get_if<gp_Pnt>(p)) {
+            return *pt;
+        }
+        throw std::runtime_error(wiredError(describe(name), "Point", *p));
+    }
     return get<gp_Pnt>(value(name), describe(name));
 }
 
 gp_Vec Arguments::vector(std::string const& name) const
 {
+    if (Payload const* p = wired(name)) {
+        if (auto v = std::get_if<gp_Vec>(p)) {
+            return *v;
+        }
+        throw std::runtime_error(wiredError(describe(name), "Vector", *p));
+    }
     return get<gp_Vec>(value(name), describe(name));
 }
 
@@ -106,11 +209,23 @@ IntList Arguments::intList(std::string const& name) const
 
 PointList Arguments::pointList(std::string const& name) const
 {
+    if (Payload const* p = wired(name)) {
+        if (auto pl = std::get_if<PointList>(p)) {
+            return *pl;
+        }
+        throw std::runtime_error(wiredError(describe(name), "list of points", *p));
+    }
     return get<PointList>(value(name), describe(name));
 }
 
 PointGrid Arguments::pointGrid(std::string const& name) const
 {
+    if (Payload const* p = wired(name)) {
+        if (auto pg = std::get_if<PointGrid>(p)) {
+            return *pg;
+        }
+        throw std::runtime_error(wiredError(describe(name), "point grid", *p));
+    }
     return get<PointGrid>(value(name), describe(name));
 }
 
@@ -145,6 +260,15 @@ ObjectRef Arguments::ref(std::string const& name) const
 RefList Arguments::refList(std::string const& name) const
 {
     return get<RefList>(value(name), describe(name));
+}
+
+std::vector<Payload> Arguments::payloads(std::string const& name) const
+{
+    std::vector<Payload> result;
+    for (auto const& r : refList(name)) {
+        result.push_back(m_document.payload(r));
+    }
+    return result;
 }
 
 geoml::Shape Arguments::shape(std::string const& name) const

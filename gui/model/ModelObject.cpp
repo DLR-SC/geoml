@@ -18,6 +18,7 @@ ObjectKind kindOf(Payload const& payload)
     case 10: return ObjectKind::BlendCurveConnection;
     case 11: return ObjectKind::BlendSurfaceConnection;
     case 12: return ObjectKind::Scalar;
+    case 13: return ObjectKind::Number;
     default: return ObjectKind::None;
     }
 }
@@ -37,6 +38,7 @@ std::string kindName(ObjectKind kind)
     case ObjectKind::BlendCurveConnection: return "BlendCurveConnection";
     case ObjectKind::BlendSurfaceConnection: return "BlendSurfaceConnection";
     case ObjectKind::Scalar: return "Value";
+    case ObjectKind::Number: return "Number";
     default: return "-";
     }
 }
