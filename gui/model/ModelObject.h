@@ -82,6 +82,9 @@ struct ModelObject
 
     ObjectKind kind() const { return kindOf(result); }
     bool ok() const { return error.empty(); }
+    /// Is the object drawn in the 3D view (a shape, or an SDF through its preview mesh)? Only these have a
+    /// visibility switch.
+    bool displayable() const { return shape.has_value() || std::holds_alternative<sdf::NodePtr>(result); }
 };
 
 } // namespace gui

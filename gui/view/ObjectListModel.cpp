@@ -87,7 +87,7 @@ QVariant ObjectListModel::data(QModelIndex const& index, int role) const
         }
         break;
     case Qt::CheckStateRole:
-        if (index.column() == NameColumn && object.shape) {
+        if (index.column() == NameColumn && object.displayable()) {
             return object.visible ? Qt::Checked : Qt::Unchecked;
         }
         break;
@@ -109,7 +109,7 @@ QVariant ObjectListModel::data(QModelIndex const& index, int role) const
         if (!object.ok()) {
             return QBrush(QColor(200, 0, 0));
         }
-        if (!object.visible && object.shape) {
+        if (!object.visible && object.displayable()) {
             return QBrush(QColor(140, 140, 140));
         }
         break;

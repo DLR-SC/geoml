@@ -472,7 +472,7 @@ void NodeItem::paint(QPainter* painter, QStyleOptionGraphicsItem const*, QWidget
     painter->drawRoundedRect(body, 7, 7);
 
     // header in the object's color (dimmed when hidden in the 3D view)
-    QColor header = o->shape ? QColor::fromRgbF(o->color.r, o->color.g, o->color.b).lighter(165)
+    QColor header = o->displayable() ? QColor::fromRgbF(o->color.r, o->color.g, o->color.b).lighter(165)
                              : kindColor(o->kind()).lighter(185);
     if (!o->visible) {
         header = QColor(228, 229, 232);
@@ -490,7 +490,7 @@ void NodeItem::paint(QPainter* painter, QStyleOptionGraphicsItem const*, QWidget
     QFont small = painter->font();
     small.setPointSizeF(7.8);
 
-    double textRight = o->shape ? nodeWidth - 30 : nodeWidth - 10;
+    double textRight = o->displayable() ? nodeWidth - 30 : nodeWidth - 10;
     painter->setPen(QColor(25, 28, 35));
     painter->setFont(titleFont);
     QFontMetricsF tfm(titleFont);
@@ -502,7 +502,7 @@ void NodeItem::paint(QPainter* painter, QStyleOptionGraphicsItem const*, QWidget
                                                        Qt::ElideRight, textRight - 10));
 
     // the eye: is the object shown in the 3D view?
-    if (o->shape) {
+    if (o->displayable()) {
         QRectF eye = eyeRect();
         painter->setPen(QPen(QColor(60, 65, 75), 1.3));
         painter->setBrush(Qt::NoBrush);
@@ -568,7 +568,7 @@ QVariant NodeItem::itemChange(GraphicsItemChange change, QVariant const& value)
 void NodeItem::mousePressEvent(QGraphicsSceneMouseEvent* event)
 {
     ModelObject const* o = m_editor.document().object(m_id);
-    if (event->button() == Qt::LeftButton && o && o->shape && eyeRect().contains(event->pos())) {
+    if (event->button() == Qt::LeftButton && o && o->displayable() && eyeRect().contains(event->pos())) {
         emit m_editor.visibilityToggleRequested(m_id, !o->visible);
         event->accept();
         return;
@@ -606,7 +606,7 @@ void NodeItem::contextMenuEvent(QGraphicsSceneContextMenuEvent* event)
     QAction* edit = menu.addAction(QObject::tr("Edit parameters"));
     QAction* rename = menu.addAction(QObject::tr("Rename..."));
     QAction* visible = nullptr;
-    if (o->shape) {
+    if (o->displayable()) {
         visible = menu.addAction(o->visible ? QObject::tr("Hide in 3D view") : QObject::tr("Show in 3D view"));
     }
     QAction* add = menu.addAction(QObject::tr("Add a node wired to this output..."));

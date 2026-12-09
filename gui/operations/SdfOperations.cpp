@@ -284,7 +284,8 @@ void registerSdfOperations(OperationRegistry& r)
                          throw std::runtime_error("the solid is empty");
                      }
                      return geoml::Shape(sdf::meshToShape(mesh));
-                 });
+                 },
+                 {"solid"});
 
     addOperation(r, conv, "distance at point", "double Node::eval(V3 p)",
                  "The signed distance of a point from the surface of a solid: negative inside.",

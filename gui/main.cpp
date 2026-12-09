@@ -465,6 +465,20 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
         GridPtr back = gridFromShape(meshToShape(m), 40);
         check(approx(back->eval(V3()), -1.0, 0.05), QString("sdf: a mesh converts back to a grid (%1)").arg(back->eval(V3())));
 
+        // through the operations, as in the GUI: SDF box + SDF sphere, union, to mesh
+        {
+            gui::Document d(registry);
+            int b = d.addObject("SDF primitives/box", {gp_Pnt(0, 0, 0), gp_Vec(2, 1, 1), 0.1});
+            int s = d.addObject("SDF primitives/sphere", {gp_Pnt(1, 0, 0), 0.8});
+            int u = d.addObject("SDF operations/union", {gui::RefList{gui::ObjectRef{b}, gui::ObjectRef{s}}, 0.0});
+            int me = d.addObject("SDF conversions/to mesh (SDF to triangles)", {gui::ObjectRef{u}, 160});
+            auto const* o = d.object(me);
+            bool isShape = o && o->error.empty() && std::holds_alternative<geoml::Shape>(o->result) &&
+                           o->displayable() && d.object(u)->displayable() && !d.object(u)->visible;
+            check(isShape, QString("sdf: union of an SDF box and sphere to mesh, the union hidden (%1)")
+                               .arg(QString::fromStdString(o ? o->error : "no object")));
+        }
+
         // GLSL: one function per node, shared subtrees once, numbers in the parameter array
         Codegen cg;
         NodePtr shared = sphere(V3(0, 0, 1), 0.5);

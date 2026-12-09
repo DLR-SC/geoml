@@ -386,6 +386,11 @@ void ViewerController::onViewerSelection()
     }
 
     ModelObject const* object = m_document.object(id);
+    // an SDF object is shown through a preview mesh and has no sub-shapes: a pick references the whole object
+    if (object && std::holds_alternative<sdf::NodePtr>(object->result)) {
+        emit subShapePicked(ObjectRef{id});
+        return;
+    }
     if (!object || !object->shape || !ctx->HasSelectedShape()) {
         return;
     }
