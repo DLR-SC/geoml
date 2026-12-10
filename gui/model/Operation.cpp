@@ -306,7 +306,12 @@ Handle(Geom_Curve) Arguments::curve(std::string const& name) const
         }
     }
     // an edge: use its underlying curve
-    return geoml::EdgeToCurve(edge(name));
+    Handle(Geom_Curve) curve = geoml::EdgeToCurve(edge(name));
+    if (curve.IsNull()) {
+        // edges of SDF B-reps are polylines
+        throw std::runtime_error(describe(name) + " is a polyline without a curve");
+    }
+    return curve;
 }
 
 Handle(Geom_Surface) Arguments::surface(std::string const& name) const
@@ -318,7 +323,12 @@ Handle(Geom_Surface) Arguments::surface(std::string const& name) const
         }
     }
     // a face: use its underlying surface
-    return BRep_Tool::Surface(face(name));
+    Handle(Geom_Surface) surface = BRep_Tool::Surface(face(name));
+    if (surface.IsNull()) {
+        // faces of "to mesh" and of SDF B-reps are triangle meshes
+        throw std::runtime_error(describe(name) + " is a triangle mesh without a surface");
+    }
+    return surface;
 }
 
 Handle(Geom_BSplineSurface) Arguments::bsplineSurface(std::string const& name) const
@@ -380,7 +390,11 @@ std::vector<Handle(Geom_Curve)> Arguments::curves(std::string const& name) const
         if (s.ShapeType() != TopAbs_EDGE) {
             throw std::runtime_error(describe(name) + ": " + m_document.describe(r) + " is not a curve or an edge");
         }
-        result.push_back(geoml::EdgeToCurve(TopoDS::Edge(s)));
+        Handle(Geom_Curve) curve = geoml::EdgeToCurve(TopoDS::Edge(s));
+        if (curve.IsNull()) {
+            throw std::runtime_error(describe(name) + ": " + m_document.describe(r) + " is a polyline without a curve");
+        }
+        result.push_back(curve);
     }
     return result;
 }

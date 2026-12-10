@@ -34,6 +34,10 @@ std::string valueText(Document const& doc, ParamSpec const& p, Value const& v)
 
 void describeCurve(std::ostringstream& s, Handle(Geom_Curve) const& curve)
 {
+    if (curve.IsNull()) {
+        s << "<tr><td>Curve type</td><td>none (a polyline)</td></tr>";
+        return;
+    }
     s << "<tr><td>Curve type</td><td>" << curve->DynamicType()->Name() << "</td></tr>";
     s << "<tr><td>Parameter range</td><td>[" << curve->FirstParameter() << ", " << curve->LastParameter()
       << "]</td></tr>";
@@ -54,6 +58,11 @@ void describeCurve(std::ostringstream& s, Handle(Geom_Curve) const& curve)
 
 void describeSurface(std::ostringstream& s, Handle(Geom_Surface) const& surface)
 {
+    if (surface.IsNull()) {
+        // faces from "to mesh" and the SDF B-rep only have a triangulation
+        s << "<tr><td>Surface type</td><td>none (a triangle mesh)</td></tr>";
+        return;
+    }
     s << "<tr><td>Surface type</td><td>" << surface->DynamicType()->Name() << "</td></tr>";
     double u0, u1, v0, v1;
     surface->Bounds(u0, u1, v0, v1);

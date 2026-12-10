@@ -15,6 +15,7 @@
 #include "view/MainWindow.h"
 #include "view/NodeEditor.h"
 #include "view/OccViewer.h"
+#include "view/PropertiesView.h"
 #include "view/RenderView.h"
 
 #include <cstdio>
@@ -587,6 +588,14 @@ int selfTest(gui::OperationRegistry const& registry, QString const& reportFile)
                            o->displayable() && d.object(u)->displayable() && !d.object(u)->visible;
             check(isShape, QString("sdf: union of an SDF box and sphere to mesh, the union hidden (%1)")
                                .arg(QString::fromStdString(o ? o->error : "no object")));
+            // selecting a mesh or an SDF B-rep shows its properties (faces without surfaces)
+            int br = d.addObject("SDF conversions/to B-rep (faces by origin)", {gui::ObjectRef{u}, 40});
+            gui::PropertiesView properties(d);
+            properties.showObject(me);
+            bool meshShown = properties.toPlainText().contains("a triangle mesh");
+            properties.showObject(br);
+            bool brepShown = properties.toPlainText().contains("Volume");
+            check(meshShown && brepShown, "sdf: the properties of a mesh and of an SDF B-rep (no surfaces)");
         }
 
         // GLSL: one function per node, shared subtrees once, numbers in the parameter array
@@ -621,7 +630,6 @@ int main(int argc, char* argv[])
     if (test >= 0 && test + 1 < app.arguments().size()) {
         return selfTest(registry, app.arguments()[test + 1]) == 0 ? 0 : 1;
     }
-
     gui::Document document(registry);
     gui::MainWindow window(document, gui::exampleNames());
     gui::AppController controller(document, window);
