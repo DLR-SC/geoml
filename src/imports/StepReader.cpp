@@ -25,6 +25,8 @@
 #include "geoml/error.h"
 
 #include <STEPControl_Reader.hxx>
+#include <Standard_Version.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <StepBasic_ProductDefinition.hxx>
 #include <StepBasic_ProductDefinitionFormation.hxx>
 #include <StepBasic_Product.hxx>
@@ -44,10 +46,19 @@
 
 namespace
 {
+    auto ShapeHash(const TopoDS_Shape& shape)
+    {
+#if OCC_VERSION_HEX >= VERSION_HEX_CODE(7,8,0)
+        return TopTools_ShapeMapHasher{}(shape);
+#else
+        return shape.HashCode(INT_MAX);
+#endif
+    }
+
     void ReadShapeNames(const STEPControl_Reader& reader, ListPNamedShape& shapes)
     {
         // create a hash of each shape 
-        typedef std::map<int, unsigned int> HashMap;
+        using HashMap = std::map<decltype(ShapeHash(TopoDS_Shape{})), unsigned int>;
         HashMap shapeMap;
         for (unsigned int ishape = 0; ishape < shapes.size(); ++ishape) {
             PNamedShape shape = shapes[ishape];
@@ -55,7 +66,7 @@ namespace
                 continue;
             }
 
-            int hash = shape->Shape().HashCode(INT_MAX);
+            auto hash = ShapeHash(shape->Shape());
             shapeMap[hash] = ishape;
         }
 
@@ -90,7 +101,7 @@ namespace
                 std::string shapeName = prod->Name()->ToCString();
 
                 // create hash and search for it in hashMap
-                int hash = boundShape.HashCode(INT_MAX);
+                auto hash = ShapeHash(boundShape);
                 HashMap::iterator it = shapeMap.find(hash);
                 if (it == shapeMap.end()) {
                     continue;
