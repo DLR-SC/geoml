@@ -43,23 +43,22 @@
 #include <TCollection_HAsciiString.hxx>
 
 #include <climits>
-#include <cstddef>
 
 namespace
 {
-    std::size_t ShapeHash(const TopoDS_Shape& shape)
+    auto ShapeHash(const TopoDS_Shape& shape)
     {
-#if OCC_VERSION_HEX >= 0x070800
+#if OCC_VERSION_HEX >= VERSION_HEX_CODE(7,8,0)
         return TopTools_ShapeMapHasher{}(shape);
 #else
-        return static_cast<std::size_t>(TopTools_ShapeMapHasher::HashCode(shape, INT_MAX));
+        return shape.HashCode(INT_MAX);
 #endif
     }
 
     void ReadShapeNames(const STEPControl_Reader& reader, ListPNamedShape& shapes)
     {
         // create a hash of each shape 
-        typedef std::map<std::size_t, unsigned int> HashMap;
+        using HashMap = std::map<decltype(ShapeHash(TopoDS_Shape{})), unsigned int>;
         HashMap shapeMap;
         for (unsigned int ishape = 0; ishape < shapes.size(); ++ishape) {
             PNamedShape shape = shapes[ishape];
@@ -67,7 +66,7 @@ namespace
                 continue;
             }
 
-            std::size_t hash = ShapeHash(shape->Shape());
+            auto hash = ShapeHash(shape->Shape());
             shapeMap[hash] = ishape;
         }
 
@@ -102,7 +101,7 @@ namespace
                 std::string shapeName = prod->Name()->ToCString();
 
                 // create hash and search for it in hashMap
-                std::size_t hash = ShapeHash(boundShape);
+                auto hash = ShapeHash(boundShape);
                 HashMap::iterator it = shapeMap.find(hash);
                 if (it == shapeMap.end()) {
                     continue;

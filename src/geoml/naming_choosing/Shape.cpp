@@ -1,11 +1,12 @@
 #include "Shape.h"
+#include "geoml_internal.h"
 
 #include <Standard_Version.hxx>
 #include <TopExp_Explorer.hxx>
 
 #include <algorithm>
+#include <limits>
 #include <string>
-#include <climits>
 
 namespace geoml {
 
@@ -17,10 +18,10 @@ std::size_t ShapeHasher::operator()(Shape const& s) const
     TopoDS_Shape occt_shape = s;
     const void* tShapePtr = occt_shape.TShape().get();
     std::size_t tShapeHash = std::hash<const void*>{}(tShapePtr);
-#if OCC_VERSION_HEX >= 0x070800
+#if OCC_VERSION_HEX >= VERSION_HEX_CODE(7,8,0)
     std::size_t locationHash = occt_shape.Location().HashCode();
 #else
-    std::size_t locationHash = occt_shape.Location().HashCode(INT_MAX);
+    std::size_t locationHash = occt_shape.Location().HashCode(std::numeric_limits<int>::max());
 #endif
     return tShapeHash ^ (locationHash << 1); // Combine with a left shift
 }
