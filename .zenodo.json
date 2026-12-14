@@ -20,15 +20,15 @@
   ],
   "creators": [
     {
-      "name": "Reiswich, Anton",
-      "affiliation": "German Aerospace Center (DLR)",
-      "orcid": "0009-0006-2118-3530"
-    },
-    {
       "name": "Kleinert, Jan",
       "affiliation": "German Aerospace Center (DLR)",
       "orcid": "0000-0002-2709-214X"
     },
+    {
+      "name": "Reiswich, Anton",
+      "affiliation": "German Aerospace Center (DLR)",
+      "orcid": "0009-0006-2118-3530"
+    },    
     {
       "name": "Siggel, Martin",
       "affiliation": "German Aerospace Center (DLR)",

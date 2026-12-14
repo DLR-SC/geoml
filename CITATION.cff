@@ -29,14 +29,14 @@ keywords:
   - OpenCASCADE
   - TiGL
 authors:
-  - family-names: Reiswich
-    given-names: Anton
-    affiliation: "German Aerospace Center (DLR)"
-    orcid: "https://orcid.org/0009-0006-2118-3530"
   - family-names: Kleinert
     given-names: Jan
     affiliation: "German Aerospace Center (DLR)"
     orcid: "https://orcid.org/0000-0002-2709-214X"
+  - family-names: Reiswich
+    given-names: Anton
+    affiliation: "German Aerospace Center (DLR)"
+    orcid: "https://orcid.org/0009-0006-2118-3530"
   - family-names: Siggel
     given-names: Martin
     affiliation: "German Aerospace Center (DLR)"
