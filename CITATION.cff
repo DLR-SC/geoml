@@ -1,0 +1,43 @@
+# Citation metadata for geoml.
+#
+# This file is the source of truth for the author list and the version.
+# Zenodo reads .zenodo.json instead of this file: mirror every change of the
+# author list there, in the same order. The CI workflow
+# .github/workflows/citation.yml checks both files with
+# .github/scripts/check_citation_sync.py.
+#
+# On every release, bump `version` (must match project(geoml VERSION ...) in
+# CMakeLists.txt) and `date-released`.
+
+cff-version: 1.2.0
+type: software
+title: "geoml - The Geometry Modeling Library"
+message: "If you use this software, please cite it using the metadata from this file."
+abstract: >-
+  The Geometry Modeling Library (geoml) is a C++ library with Python bindings
+  for geometric modeling based on OpenCASCADE. It originates from the geometry
+  related functions and classes of the TiGL library and adds a new API on top
+  of them in the namespace geoml.
+repository-code: "https://github.com/DLR-SC/geoml"
+license: Apache-2.0
+version: 0.1.0
+date-released: 2025-02-18
+keywords:
+  - geometry
+  - geometric modeling
+  - CAD
+  - OpenCASCADE
+  - TiGL
+authors:
+  - family-names: Reiswich
+    given-names: Anton
+    affiliation: "German Aerospace Center (DLR)"
+    orcid: "https://orcid.org/0009-0006-2118-3530"
+  - family-names: Kleinert
+    given-names: Jan
+    affiliation: "German Aerospace Center (DLR)"
+    orcid: "https://orcid.org/0000-0002-2709-214X"
+  - family-names: Siggel
+    given-names: Martin
+    affiliation: "German Aerospace Center (DLR)"
+    orcid: "https://orcid.org/0000-0002-3952-4659"

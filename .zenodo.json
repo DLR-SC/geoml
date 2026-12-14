@@ -1,0 +1,38 @@
+{
+  "title": "geoml - The Geometry Modeling Library",
+  "description": "The Geometry Modeling Library (geoml) is a C++ library with Python bindings for geometric modeling based on OpenCASCADE. It originates from the geometry related functions and classes of the TiGL library and adds a new API on top of them in the namespace geoml.",
+  "upload_type": "software",
+  "license": "apache-2.0",
+  "access_right": "open",
+  "keywords": [
+    "geometry",
+    "geometric modeling",
+    "CAD",
+    "OpenCASCADE",
+    "TiGL"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/DLR-SC/geoml",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ],
+  "creators": [
+    {
+      "name": "Reiswich, Anton",
+      "affiliation": "German Aerospace Center (DLR)",
+      "orcid": "0009-0006-2118-3530"
+    },
+    {
+      "name": "Kleinert, Jan",
+      "affiliation": "German Aerospace Center (DLR)",
+      "orcid": "0000-0002-2709-214X"
+    },
+    {
+      "name": "Siggel, Martin",
+      "affiliation": "German Aerospace Center (DLR)",
+      "orcid": "0000-0002-3952-4659"
+    }
+  ]
+}
