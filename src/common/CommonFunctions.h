@@ -23,7 +23,6 @@
 
 #include "CCPACSImportExport.h"
 #include "Standard.hxx"
-#include "Standard_values.h"
 #include "geoml_internal.h"
 #include "gp_Pnt.hxx"
 #include "gp_Vec.hxx"

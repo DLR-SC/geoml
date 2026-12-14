@@ -39,6 +39,14 @@ if (NOT IS_ABSOLUTE ${CMAKE_INSTALL_PREFIX})
    set (CMAKE_INSTALL_PREFIX ${PROJECT_BINARY_DIR}/${CMAKE_INSTALL_PREFIX})
 endif()
 
+# check, whether geoml is built as a standalone project, i.e. is a top level project
+# cmake version >= 3.21 has support for top level check, but our minimum version is still 3.15
+set(GEOML_STANDALONE_BUILD OFF)
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(GEOML_STANDALONE_BUILD ON)
+endif()
+
+
 option(GEOML_INSTALL_INTERNAL_API "Install geoml's CPP bindings" OFF)
 
 OPTION(GEOML_NIGHTLY "Creates a nightly build of geoml (includes git sha into geoml version)" OFF)
@@ -69,10 +77,13 @@ IF (CMAKE_BUILD_TYPE STREQUAL "Debug")
         ENDIF()
 ENDIF()
 
+# style checks, on by default, but only if not a subproject of another build
+option(GEOML_ENABLE_STYLE_CHECKS "Enable style check targets" ${GEOML_STANDALONE_BUILD})
 
-# style checks
-add_custom_target(checkstyle)
-add_custom_target(checkstylexml)
+if(GEOML_ENABLE_STYLE_CHECKS)
+    add_custom_target(checkstyle)
+    add_custom_target(checkstylexml)
+endif()
 
 add_subdirectory(src)
 
