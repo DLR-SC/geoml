@@ -17,4 +17,79 @@ jobs:
     secrets: inherit
     with:
       api-tests: true
-      win-package-artifact: 'win-package'
+      packages: true
+
+  # On a version tag (e.g. v0.2.0), draft a GitHub release with the Windows and
+  # Linux packages, the HTML documentation and the matching ChangeLog.md
+  # section ("## Version <version>"). A maintainer reviews and publishes the draft on GitHub.
+  draft-release:
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: continuous-integration
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Parse version
+        shell: bash
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Extract release notes from ChangeLog.md
+        shell: bash
+        run: |
+          # print the lines between "## Version <version>" and the next "## " heading
+          awk -v header="## Version ${version}" '
+            { sub(/\r$/, "") }
+            /^## / { if (found) exit; if ($0 == header) { found = 1; next } }
+            found { print }
+          ' ChangeLog.md > release_notes.md
+          if [[ ! -s release_notes.md ]]; then
+            echo "::warning::ChangeLog.md has no section for version ${version}"
+            echo "geoml ${version}" > release_notes.md
+          fi
+          cat release_notes.md
+
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-package'
+          path: packages
+          merge-multiple: true
+
+      - name: Download documentation
+        uses: actions/download-artifact@v4
+        with:
+          name: html-documentation
+          path: geoml-${{ env.version }}-docs
+
+      - name: Pack documentation
+        shell: bash
+        run: zip -qr "packages/geoml-${version}-docs.zip" "geoml-${version}-docs"
+
+      - name: Verify release assets exist
+        shell: bash
+        run: |
+          # the package names come from the project version in CMakeLists.txt,
+          # so a missing file usually means that it does not match the tag
+          ls -la packages
+          missing=0
+          for f in packages/geoml-${version}-win64.zip \
+                   packages/geoml-${version}-Linux.tar.gz \
+                   packages/geoml-${version}-docs.zip; do
+            if [[ -f "$f" ]]; then echo "found:   $f"; else echo "::error::missing release asset: $f"; missing=1; fi
+          done
+          exit $missing
+
+      - name: Create draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: geoml ${{ env.version }}
+          body_path: release_notes.md
+          draft: true
+          prerelease: false
+          files: |
+            packages/geoml-${{ env.version }}-win64.zip
+            packages/geoml-${{ env.version }}-Linux.tar.gz
+            packages/geoml-${{ env.version }}-docs.zip

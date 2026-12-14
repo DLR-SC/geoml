@@ -21,10 +21,11 @@ on:
         default: "false"
         type: string
 
-      win-package-artifact:
-        description: "Name of the windows package artifact. Leave empty to skip building the package."
+      packages:
+        # This should be a Boolean, but https://github.com/actions/runner/issues/1483
+        description: "Build the Windows and Linux packages (artifacts win-package, linux-package and html-documentation)"
         required: false
-        default: ''
+        default: "false"
         type: string
 
 jobs:
@@ -47,7 +48,6 @@ jobs:
           config: ${{ matrix.config }}
           geoml_enable_coverage: ${{ matrix.coverage || 'OFF' }}
           build-artifact: build-${{ matrix.os }}-${{ matrix.config }}-cov-${{ matrix.coverage || 'OFF' }}
-
 
   test-linux:
     needs: build-linux
@@ -88,7 +88,6 @@ jobs:
          - config: "Release"
            os: "windows-latest"
            oce_static_libs: "ON"
-           package-artifact: ${{ inputs.win-package-artifact }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -97,7 +96,6 @@ jobs:
           config: ${{ matrix.config }}
           geoml_enable_coverage: 'OFF'
           oce_static_libs: ${{ matrix.oce_static_libs || 'OFF' }}
-          package-artifact: ${{ matrix.package-artifact }}
           build-artifact: build-${{ matrix.os }}-${{ matrix.config }}-cov-OFF-static-${{ matrix.oce_static_libs || 'OFF' }}#-python-${{ matrix.geoml_bindings_python_internal || 'OFF' }}
 
   test-windows:
@@ -119,3 +117,113 @@ jobs:
           unit-tests: true
           api-tests: ${{ inputs.api-tests == 'true' }}
 
+  # Build the packages that users can download: the C++ library with headers and
+  # CMake package files, the Python bindings and the HTML documentation. The
+  # packages are built in the Pixi environment from pyproject.toml, i.e. against
+  # the same OpenCASCADE, pythonocc-core and Python versions that the
+  # installation documentation tells users to install.
+  package:
+    if: ${{ inputs.packages == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # geoml is a static library, which can only be linked with the MSVC
+          # version it was built with or a newer one. windows-latest builds with
+          # Visual Studio 2026, so the package would not work with Visual Studio 2022.
+          - os: "windows-2022"
+            artifact: "win-package"
+            generator: "ZIP"
+          # the older glibc of ubuntu 22.04 makes the package usable on more systems
+          - os: "ubuntu-22.04"
+            artifact: "linux-package"
+            generator: "TGZ"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Visual Studio shell
+        if: runner.os == 'Windows'
+        uses: egor-tensin/vs-shell@v2
+        with:
+          arch: x64
+
+      - name: Set up pixi
+        uses: prefix-dev/setup-pixi@v0.9.6
+        with:
+          pixi-version: v0.70.1
+          manifest-path: pyproject.toml
+          cache: false
+          post-cleanup: false
+
+      - name: Configure geoml
+        run: >
+          pixi run cmake
+          -S .
+          -B build
+          -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DGEOML_BUILD_PYTHON_BINDINGS=ON
+          -DGEOML_BUILD_DOCS=ON
+          -DGEOML_BUILD_TESTS=OFF
+
+      - name: Build geoml, Python bindings and documentation
+        run: pixi run cmake --build build --parallel 4
+
+      - name: Create package
+        working-directory: build
+        run: pixi run --manifest-path ../pyproject.toml cpack -G ${{ matrix.generator }}
+
+      # Use the package exactly as the "GitHub Package" section of
+      # docs/installation.rst describes it: in a new Pixi environment that is
+      # not the geoml build environment, with the examples of the documentation.
+      - name: Test package as a user
+        shell: bash
+        run: |
+          set -euxo pipefail
+          # each platform builds only one of the two archive types; nullglob
+          # drops the pattern that does not match (ls would fail on it)
+          shopt -s nullglob
+          packages=("$GITHUB_WORKSPACE"/build/geoml-*.zip "$GITHUB_WORKSPACE"/build/geoml-*.tar.gz)
+          shopt -u nullglob
+          package=${packages[0]}
+          app="$RUNNER_TEMP/geoml-app"
+          mkdir -p "$app"
+          cd "$app"
+
+          pixi init -c dlr-sc -c dlr-sc/label/tigl-dev -c conda-forge
+          pixi add "opencascade==7.6.2" "pythonocc-core==7.6.2" "python=3.11" cmake ninja
+
+          # cmake extracts both .zip and .tar.gz on all platforms
+          pixi run cmake -E tar xf "$package"
+          # absolute path with forward slashes (pwd -W prints the Windows path in Git Bash)
+          package_dir=$(cd geoml-*/ && (pwd -W 2>/dev/null || pwd))
+
+          # Python: copy the geoml module into the site-packages of the environment
+          module_dir=$(find "$package_dir" -type d -path '*site-packages/geoml' | head -n 1)
+          pixi run python -c "import shutil, sys, sysconfig; shutil.copytree(sys.argv[1], sysconfig.get_paths()['platlib'] + '/geoml')" "$module_dir"
+          cp "$GITHUB_WORKSPACE/docs/examples/getting_started/example.py" .
+          pixi run python example.py
+
+          # C++: build the example against the package
+          mkdir geoml-cpp-example
+          cp "$GITHUB_WORKSPACE"/docs/examples/getting_started/{CMakeLists.txt,main.cpp} geoml-cpp-example/
+          cd geoml-cpp-example
+          pixi run cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$package_dir"
+          pixi run cmake --build build
+          if [[ "$RUNNER_OS" == "Windows" ]]; then pixi run ./build/example.exe; else pixi run ./build/example; fi
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            build/geoml-*.zip
+            build/geoml-*.tar.gz
+
+      - name: Upload documentation
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: html-documentation
+          path: build/docs/html/

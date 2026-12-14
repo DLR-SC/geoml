@@ -1,0 +1,369 @@
+name: Check installation documentation
+
+# Runs the Linux commands of docs/installation.rst as a user would type them:
+# building from source with Pixi and with Conda, and using a geoml package.
+# Keep the commands in sync with the documentation.
+
+on:
+  # GitHub offers "Run workflow" only for workflows on the default branch, so
+  # the workflow also runs in pull requests that change the instructions or
+  # what they depend on.
+  pull_request:
+    paths:
+      - 'docs/installation.rst'
+      - 'docs/examples/getting_started/**'
+      - 'pyproject.toml'
+      - 'pixi.lock'
+      - 'environment.yml'
+      - 'bindings/python/CMakeLists.txt'
+      - '.github/workflows/check-installation-docs.yml'
+  workflow_dispatch:
+
+jobs:
+
+  # "Building from Source" with Pixi, then "Use geoml from C++" and
+  # "Use geoml from Python". The documentation assumes geoml in ~/geoml.
+  build-from-source-pixi:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Clone the Repository (geoml in ~/geoml)
+        run: ln -s "$GITHUB_WORKSPACE" ~/geoml
+
+      - name: Install Pixi
+        run: |
+          curl -fsSL https://pixi.sh/install.sh | sh
+          echo "$HOME/.pixi/bin" >> "$GITHUB_PATH"
+
+      - name: Check Pixi
+        run: pixi --version
+
+      - name: Build with Pixi
+        run: |
+          set -ex
+          cd ~/geoml
+          pixi install
+          pixi run cmake -S . -B build-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGEOML_BUILD_PYTHON_BINDINGS=OFF \
+            -DGEOML_BUILD_TESTS=OFF
+          pixi run cmake --build build-release --parallel
+
+      - name: Install After Building
+        run: |
+          set -ex
+          cd ~/geoml
+          pixi run cmake --install build-release --prefix "$PWD/install"
+          ls install/include/geoml install/lib install/lib/cmake/geoml
+
+      - name: Build Python Bindings
+        run: |
+          set -ex
+          cd ~/geoml
+          pixi run cmake -S . -B build-python -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGEOML_BUILD_PYTHON_BINDINGS=ON \
+            -DGEOML_BUILD_TESTS=OFF
+          pixi run cmake --build build-python --parallel
+          pixi run cmake --install build-python --prefix .pixi/envs/default
+          pixi run python -c "from geoml import pygeoml; print('OK')"
+
+      - name: Build and Run Tests
+        run: |
+          set -ex
+          cd ~/geoml
+          pixi run cmake -S . -B build-tests -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGEOML_BUILD_TESTS=ON
+          pixi run cmake --build build-tests --parallel
+          pixi run ctest --test-dir build-tests --output-on-failure
+
+      - name: Run the Test Executables Directly
+        run: |
+          set -ex
+          cd ~/geoml
+          cd build-tests/tests/apitests
+          pixi run ./geoml-apitest
+          cd ../unittests
+          pixi run ./geoml-unittests
+
+      - name: Run the Python tests
+        run: |
+          set -ex
+          cd ~/geoml
+          pixi run python -m pytest tests/python
+
+      - name: Build Documentation
+        run: |
+          set -ex
+          cd ~/geoml
+          pixi run cmake -S . -B build-docs -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGEOML_BUILD_DOCS=ON
+          pixi run cmake --build build-docs --target Sphinx --parallel
+          test -f build-docs/docs/html/index.html
+
+      - name: Use geoml from C++ (installed into the Pixi environment)
+        run: |
+          set -ex
+          mkdir ~/geoml-cpp-example
+          cp ~/geoml/docs/examples/getting_started/{CMakeLists.txt,main.cpp} ~/geoml-cpp-example/
+          cd ~/geoml-cpp-example
+          pixi run --manifest-path ~/geoml/pyproject.toml cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$HOME/geoml/.pixi/envs/default"
+          pixi run --manifest-path ~/geoml/pyproject.toml cmake --build build
+          pixi run --manifest-path ~/geoml/pyproject.toml ./build/example
+
+      - name: Use geoml from C++ (installed into ~/geoml/install)
+        run: |
+          set -ex
+          cd ~/geoml-cpp-example
+          rm -rf build
+          pixi run --manifest-path ~/geoml/pyproject.toml cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$HOME/geoml/install;$HOME/geoml/.pixi/envs/default"
+          grep geoml_DIR build/CMakeCache.txt
+          pixi run --manifest-path ~/geoml/pyproject.toml cmake --build build
+          pixi run --manifest-path ~/geoml/pyproject.toml ./build/example
+
+      - name: Use geoml from Python
+        run: |
+          set -ex
+          mkdir ~/geoml-python-example
+          cp ~/geoml/docs/examples/getting_started/example.py ~/geoml-python-example/
+          cd ~/geoml-python-example
+          pixi run --manifest-path ~/geoml/pyproject.toml python example.py
+
+  # "Building from Source" with Conda (Miniforge), then the usage sections.
+  build-from-source-conda:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      # the documented conda commands ask for confirmation
+      CONDA_ALWAYS_YES: "true"
+    # Each step runs in a new shell. "source .../conda.sh" sets up conda in it,
+    # as "conda init" does for the terminals of a user.
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Clone the Repository (geoml in ~/geoml)
+        run: ln -s "$GITHUB_WORKSPACE" ~/geoml
+
+      - name: Install Conda (Miniforge)
+        run: |
+          set -ex
+          cd ~
+          curl -L -O "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh"
+          # -b answers the installer prompts
+          bash Miniforge3-$(uname)-$(uname -m).sh -b -p ~/miniforge3
+
+      - name: Check Conda
+        run: |
+          source ~/miniforge3/etc/profile.d/conda.sh
+          conda --version
+
+      - name: Build with Conda (environment)
+        run: |
+          set -ex
+          source ~/miniforge3/etc/profile.d/conda.sh
+          cd ~/geoml
+          conda env create -f environment.yml
+          conda activate geoml-bld
+          conda install -c conda-forge ninja
+          conda install -c dlr-sc -c conda-forge doxygen=1.8.15 "sphinx<9" "breathe>=4.36" sphinx-rtd-theme m2r "docutils<0.21"
+
+      - name: Build with Conda (build)
+        run: |
+          set -ex
+          source ~/miniforge3/etc/profile.d/conda.sh
+          cd ~/geoml
+          conda activate geoml-bld
+          cmake -S . -B build-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGEOML_BUILD_PYTHON_BINDINGS=OFF \
+            -DGEOML_BUILD_TESTS=OFF
+          cmake --build build-release --parallel
+
+      - name: Install After Building
+        run: |
+          set -ex
+          source ~/miniforge3/etc/profile.d/conda.sh
+          cd ~/geoml
+          conda activate geoml-bld
+          cmake --install build-release --prefix "$PWD/install"
+
+      - name: Build Python Bindings
+        run: |
+          set -ex
+          source ~/miniforge3/etc/profile.d/conda.sh
+          cd ~/geoml
+          conda activate geoml-bld
+          cmake -S . -B build-python -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGEOML_BUILD_PYTHON_BINDINGS=ON \
+            -DGEOML_BUILD_TESTS=OFF
+          cmake --build build-python --parallel
+          cmake --install build-python --prefix "$CONDA_PREFIX"
+          python -c "from geoml import pygeoml; print('OK')"
+
+      - name: Build and Run Tests
+        run: |
+          set -ex
+          source ~/miniforge3/etc/profile.d/conda.sh
+          cd ~/geoml
+          conda activate geoml-bld
+          cmake -S . -B build-tests -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGEOML_BUILD_TESTS=ON
+          cmake --build build-tests --parallel
+          ctest --test-dir build-tests --output-on-failure
+          python -m pytest tests/python
+
+      - name: Build Documentation
+        run: |
+          set -ex
+          source ~/miniforge3/etc/profile.d/conda.sh
+          cd ~/geoml
+          conda activate geoml-bld
+          cmake -S . -B build-docs -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGEOML_BUILD_DOCS=ON
+          cmake --build build-docs --target Sphinx --parallel
+          test -f build-docs/docs/html/index.html
+
+      - name: Use geoml from C++
+        run: |
+          set -ex
+          source ~/miniforge3/etc/profile.d/conda.sh
+          mkdir ~/geoml-cpp-example
+          cp ~/geoml/docs/examples/getting_started/{CMakeLists.txt,main.cpp} ~/geoml-cpp-example/
+          cd ~/geoml-cpp-example
+          conda activate geoml-bld
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$HOME/geoml/install;$CONDA_PREFIX"
+          cmake --build build
+          ./build/example
+
+      - name: Use geoml from Python
+        run: |
+          set -ex
+          source ~/miniforge3/etc/profile.d/conda.sh
+          mkdir ~/geoml-python-example
+          cp ~/geoml/docs/examples/getting_started/example.py ~/geoml-python-example/
+          cd ~/geoml-python-example
+          conda activate geoml-bld
+          python example.py
+
+  # "GitHub Package": build the Linux package as CI does, then use it as a
+  # user, once with Pixi and once with Conda.
+  use-package:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      CONDA_ALWAYS_YES: "true"
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Pixi
+        run: |
+          curl -fsSL https://pixi.sh/install.sh | sh
+          echo "$HOME/.pixi/bin" >> "$GITHUB_PATH"
+
+      - name: Build the package (as the package job of the CI)
+        run: |
+          set -ex
+          pixi run cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGEOML_BUILD_PYTHON_BINDINGS=ON \
+            -DGEOML_BUILD_DOCS=ON \
+            -DGEOML_BUILD_TESTS=OFF
+          pixi run cmake --build build --parallel 4
+          cd build
+          pixi run --manifest-path ../pyproject.toml cpack -G TGZ
+          ls -l geoml-*-Linux.tar.gz
+
+      - name: Set Up an Environment (Pixi) and extract the package
+        run: |
+          set -ex
+          mkdir ~/geoml-app
+          cd ~/geoml-app
+          pixi init -c dlr-sc -c dlr-sc/label/tigl-dev -c conda-forge
+          pixi add "opencascade==7.6.2" "pythonocc-core==7.6.2" "python=3.11" cmake ninja
+          cp "$GITHUB_WORKSPACE"/build/geoml-*-Linux.tar.gz .
+          tar -xzf geoml-*-Linux.tar.gz
+          ls
+
+      - name: Use the Package from C++ (Pixi)
+        run: |
+          set -ex
+          cd ~/geoml-app
+          package=$(ls -d geoml-*-Linux/)
+          mkdir geoml-cpp-example
+          cp "$GITHUB_WORKSPACE"/docs/examples/getting_started/{CMakeLists.txt,main.cpp} geoml-cpp-example/
+          cd geoml-cpp-example
+          pixi run cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH=../${package%/}
+          pixi run cmake --build build
+          pixi run ./build/example
+
+      - name: Use the Package from Python (Pixi)
+        run: |
+          set -ex
+          cd ~/geoml-app
+          package=$(ls -d geoml-*-Linux/)
+          cp -r ${package}lib/python3.11/site-packages/geoml .pixi/envs/default/lib/python3.11/site-packages/
+          cp "$GITHUB_WORKSPACE"/docs/examples/getting_started/example.py .
+          pixi run python example.py
+
+      - name: Read the Documentation
+        run: test -f ~/geoml-app/geoml-*-Linux/share/doc/geoml/html/index.html
+
+      - name: Install Conda (Miniforge)
+        run: |
+          set -ex
+          cd ~
+          curl -L -O "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh"
+          bash Miniforge3-$(uname)-$(uname -m).sh -b -p ~/miniforge3
+
+      - name: Set Up an Environment (Conda)
+        run: |
+          set -ex
+          source ~/miniforge3/etc/profile.d/conda.sh
+          conda create -n geoml-app --strict-channel-priority -c dlr-sc -c dlr-sc/label/tigl-dev -c conda-forge opencascade=7.6.2 pythonocc-core=7.6.2 python=3.11 cmake ninja
+          conda activate geoml-app
+          conda list
+
+      - name: Use the Package from C++ (Conda)
+        run: |
+          set -ex
+          source ~/miniforge3/etc/profile.d/conda.sh
+          cd ~/geoml-app/geoml-cpp-example
+          conda activate geoml-app
+          package=$(cd .. && ls -d geoml-*-Linux/)
+          rm -rf build
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH=../${package%/}
+          cmake --build build
+          ./build/example
+
+      - name: Use the Package from Python (Conda)
+        run: |
+          set -ex
+          source ~/miniforge3/etc/profile.d/conda.sh
+          cd ~/geoml-app
+          conda activate geoml-app
+          package=$(ls -d geoml-*-Linux/)
+          cp -r ${package}lib/python3.11/site-packages/geoml "$CONDA_PREFIX/lib/python3.11/site-packages/"
+          python example.py
