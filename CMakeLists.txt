@@ -69,10 +69,13 @@ IF (CMAKE_BUILD_TYPE STREQUAL "Debug")
         ENDIF()
 ENDIF()
 
+# style checks, on by default, but only if not a subproject of another build
+option(GEOML_ENABLE_STYLE_CHECKS "Enable style check targets" ${PROJECT_IS_TOP_LEVEL})
 
-# style checks
-add_custom_target(checkstyle)
-add_custom_target(checkstylexml)
+if(GEOML_ENABLE_STYLE_CHECKS)
+    add_custom_target(checkstyle)
+    add_custom_target(checkstylexml)
+endif()
 
 add_subdirectory(src)
 
