@@ -67,6 +67,7 @@
 #include "geoml/curves/BlendCurve.h"
 #include "geoml/geom_topo_conversions/geom_topo_conversions.h"
 #include "geoml/naming_choosing/Shape.h"
+#include "geoml/modeling/ModelingContext.h"
 #include "geoml/boolean_ops/modeling.hpp"
 #include "geoml/predicates/predicate_functions.h"
 #include "geoml/data_structures/conversions.h"
@@ -108,6 +109,10 @@
 %template(Array2dStandardReal) geoml::Array2d<Standard_Real>;
 %template(Array2dgp_Pnt) geoml::Array2d<gp_Pnt>;
 %template(add_persistent_meta_tag_to_subshapes) geoml::add_persistent_meta_tag_to_subshapes<geoml::ShapePredicate>;
+
+%ignore geoml::ModelingContext::ModelingContext(ModelingContext&&);
+%ignore geoml::ModelingContext::operator=(ModelingContext&&);
+%include "geoml/modeling/ModelingContext.h"
 
 %extend geoml::Shape {
     geoml::Shape select_subshapes(const geoml::ShapePredicate& pred,

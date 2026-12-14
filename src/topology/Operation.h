@@ -1,5 +1,6 @@
 #pragma once
 
+#include "geoml/modeling/ModelingContext.h"
 #include "geoml/naming_choosing/Shape.h"
 #include <vector>
 
@@ -27,13 +28,30 @@ public:
 
     virtual ~Operation() = default;
 
+    /**
+     * Execute the operation without tag tracking.
+     * @return The modeled shape with subshape history applied.
+     */
     Shape value() {
-        Shape ret = static_cast<Derived&>(*this).perform();
-        static_cast<Derived&>(*this).map_subshapes(ret);
-        
-        merge_and_apply_tag_tracks(ret);
+        return execute(nullptr);
+    }
 
-        return ret;
+    /**
+     * Execute the operation and propagate tag tracks registered in `context` from the inputs.
+     * @param context Modeling context owning active tag tracks.
+     * @return The modeled shape with subshape history and tag tracks applied.
+     */
+    Shape value(ModelingContext& context) {
+        return execute(&context);
+    }
+
+    /**
+     * Execute the operation with an optional modeling context pointer.
+     * @param context Optional modeling context, or `nullptr` for untracked modeling.
+     * @return The modeled shape with subshape history and optional tag track propagation applied.
+     */
+    Shape value(ModelingContext* context) {
+        return execute(context);
     }
 
 protected:
@@ -46,33 +64,15 @@ protected:
 
 private:
 
-    void merge_and_apply_tag_tracks(Shape & result) const
-    {
-        // collect tag tracks of input Shapes and add them to the result Shape
-        for(auto const &shape : m_inputs)
-        {
-            for (auto const &input_tag_track : shape.get_tag_tracks())
-            {
-                result.add_tag_track(input_tag_track);
-            }
+    Shape execute(ModelingContext* context) {
+        Shape ret = static_cast<Derived&>(*this).perform();
+        static_cast<Derived&>(*this).map_subshapes(ret);
+
+        if (context) {
+            context->propagate_tag_tracks(ret, m_inputs);
         }
 
-        // apply tag tracks to the output
-        result.apply_tag_tracks();
-
-        // delete the "worn out" Tag tracks and reduce the remaining step number of the remaining tag tracks by one
-        auto& tag_tracks = result.get_tag_tracks();
-        for (auto it = tag_tracks.begin(); it != tag_tracks.end();)
-        {
-            if (it->m_remainingSteps <= 1)
-            {
-                it = tag_tracks.erase(it);
-            } else {
-                it->m_remainingSteps--;
-                ++it;
-            }    
-        }
-
+        return ret;
     }
 };
 

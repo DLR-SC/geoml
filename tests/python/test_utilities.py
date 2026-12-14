@@ -80,3 +80,13 @@ def test_utilities_h():
     filleted_box = pygeoml.make_fillet(box_shape, edge_shapes, radius)
     assert type(filleted_box) is pygeoml.Shape
 
+    # test: Shape make_fillet(Shape const& solid, Shape const& edges, Standard_Real radius, ModelingContext& context);
+    context = pygeoml.ModelingContext()
+    context.add_tag_track(box_shape, pygeoml.TagTrack("fillet_face", pygeoml.is_face, 1))
+
+    untracked_fillet = pygeoml.make_fillet(box_shape, edge_shapes, radius)
+    assert untracked_fillet.select_subshapes(pygeoml.has_tag("fillet_face")).is_empty()
+
+    tracked_fillet = pygeoml.make_fillet(box_shape, edge_shapes, radius, context)
+    assert not tracked_fillet.select_subshapes(pygeoml.has_tag("fillet_face")).is_empty()
+

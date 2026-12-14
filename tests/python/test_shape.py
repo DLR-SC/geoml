@@ -76,21 +76,20 @@ def test_Shape_h():
     edge_shape.add_meta_tag_to_subshapes(pred_2, "another_added_tag")
     assert type(edge_shape) is pygeoml.Shape
 
-    # test: void add_tag_track(TagTrack const& tt);
+    # test: ModelingContext::add_tag_track, get_tag_tracks, apply_tag_tracks
+    context = pygeoml.ModelingContext()
     tag_track = pygeoml.TagTrack("added_by_tag_track_if_is_edge", is_edge, 2)
-    
-    edge_shape.add_tag_track(tag_track)
-    assert type(edge_shape) is pygeoml.Shape
 
-    # test: std::vector<TagTrack>& get_tag_tracks();
-    tag_tracks = edge_shape.get_tag_tracks()
-    assert type(tag_tracks) is pygeoml.TagTrackList
+    context.add_tag_track(edge_shape, tag_track)
+    assert edge_shape.has_tag("added_by_tag_track_if_is_edge") == False
 
+    tag_tracks = context.get_tag_tracks(edge_shape)
+    assert type(tag_tracks) is tuple
+    assert len(tag_tracks) == 1
+    assert type(tag_tracks[0]) is pygeoml.TagTrack
 
-    # test: void apply_tag_tracks();
-    edge_shape.apply_tag_tracks()
-    assert type(edge_shape) is pygeoml.Shape
-    
+    context.apply_tag_tracks(edge_shape)
+
     assert edge_shape.has_tag("not_added_tag") == False
     assert edge_shape.has_tag("added_tag") == True
     assert edge_shape.has_tag("another_added_tag") == True
@@ -167,4 +166,25 @@ def test_Shape_h():
     # void add_persistent_meta_tag_to_subshapes(const Shape &input, Pred&& f, const std::string &tag) 
     pygeoml.add_persistent_meta_tag_to_subshapes(edge_shape, pred_is_edge, "added_via_free_function")
     assert edge_shape.has_tag("added_via_free_function") == True
-    
+
+
+def test_modeling_context_tag_tracks():
+    box = pygeoml.create_box(2.0, 2.0, 2.0)
+    cutter = pygeoml.create_box(1.0, 1.0, 1.0)
+
+    context = pygeoml.ModelingContext()
+    # Self-referencing predicate capturing box is owned by ModelingContext, not Shape.
+    track = pygeoml.TagTrack("box_self", pygeoml.is_descendent_of(box), 1)
+    context.add_tag_track(box, track)
+
+    # Registration does not apply immediately.
+    assert box.has_tag("box_self") == False
+    context.apply_tag_tracks(box)
+    assert box.has_tag("box_self") == True
+
+    # Propagates across boolean_subtract for 1 step, then expires.
+    result = pygeoml.boolean_subtract(box, cutter, context)
+    assert not result.select_subshapes(pygeoml.has_tag("box_self")).is_empty()
+    assert len(context.get_tag_tracks(result)) == 0
+    assert len(context.get_tag_tracks(box)) == 1
+
