@@ -4,6 +4,7 @@
 
   * General changes:
     * Add Sphinx/Doxygen documentation for the C++ API and usage examples (#3)
+    * Add citation metadata (CITATION.cff, .zenodo.json) for Zenodo DOIs, including a CI check that keeps both in sync with the version in CMakeLists.txt
 
 ## Version 0.1.0
 
