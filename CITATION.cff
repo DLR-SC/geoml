@@ -20,10 +20,11 @@ abstract: >-
   of them in the namespace geoml.
 repository-code: "https://github.com/DLR-SC/geoml"
 license: Apache-2.0
-version: 0.1.0
-date-released: 2025-02-18
+version: 0.2.0
+date-released: 2026-12-16
 keywords:
   - geometry
+  - parametric modeling
   - geometric modeling
   - CAD
   - OpenCASCADE
